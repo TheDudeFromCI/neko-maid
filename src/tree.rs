@@ -1,0 +1,230 @@
+//! The public components and messages of NekoMaid.
+
+use std::sync::Arc;
+
+use bevy::platform::collections::HashMap;
+use bevy::prelude::*;
+
+use crate::asset::NekoMaidUI;
+use crate::compile::Program;
+use crate::runtime::Runtime;
+use crate::runtime::arena::Id;
+use crate::value::Value;
+
+/// The root of a NekoMaid UI tree.
+///
+/// Spawn this component with a handle to a `.neko_ui` asset to render it.
+/// Global variables declared with `var` can be changed at any time with
+/// [`NekoUITree::set_var`]; only the parts of the UI that depend on the
+/// variable are updated.
+///
+/// ```no_run
+/// # use bevy::prelude::*;
+/// # use neko_maid::prelude::*;
+/// fn setup(asset_server: Res<AssetServer>, mut commands: Commands) {
+///     commands.spawn(Camera2d);
+///     commands.spawn(
+///         NekoUITree::new(asset_server.load("menu.neko_ui"))
+///             .with_var("player-name", "Neko")
+///             .with_var("health", 0.8),
+///     );
+/// }
+///
+/// fn update(mut trees: Query<&mut NekoUITree>, time: Res<Time>) {
+///     for mut tree in &mut trees {
+///         tree.set_var("time", time.elapsed_secs());
+///     }
+/// }
+/// ```
+#[derive(Component)]
+#[require(Node)]
+pub struct NekoUITree {
+    /// The UI asset.
+    asset: Handle<NekoMaidUI>,
+    /// The running tree, once the asset is loaded.
+    pub(crate) runtime: Option<Runtime>,
+    /// Whether the tree must be rebuilt from its asset.
+    pub(crate) needs_build: bool,
+    /// Values set by the engine, by global slot of the current program. Kept
+    /// so they survive hot reloads.
+    engine_vars: Vec<Option<Value>>,
+    /// Values set before the asset was loaded.
+    pending_vars: HashMap<String, Value>,
+    /// Events emitted before the asset was loaded.
+    pending_events: Vec<Value>,
+}
+
+impl NekoUITree {
+    /// Creates a new tree for the given asset.
+    pub fn new(asset: Handle<NekoMaidUI>) -> Self {
+        Self {
+            asset,
+            runtime: None,
+            needs_build: true,
+            engine_vars: Vec::new(),
+            pending_vars: HashMap::new(),
+            pending_events: Vec::new(),
+        }
+    }
+
+    /// Sets a global variable, builder style.
+    pub fn with_var(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.set_var(name, value);
+        self
+    }
+
+    /// Returns the asset handle of this tree.
+    pub fn asset(&self) -> &Handle<NekoMaidUI> {
+        &self.asset
+    }
+
+    /// Returns whether the UI has been built.
+    pub fn is_loaded(&self) -> bool {
+        self.runtime.is_some()
+    }
+
+    /// Sets a global variable declared with `var`.
+    ///
+    /// Setting a variable to the value it already has is free. Otherwise, only
+    /// the expressions, conditions, loops and properties that depend on the
+    /// variable are re-evaluated on the next update.
+    pub fn set_var(&mut self, name: &str, value: impl Into<Value>) {
+        let value = value.into();
+        let Some(rt) = &mut self.runtime else {
+            self.pending_vars.insert(name.to_string(), value);
+            return;
+        };
+        let Some(&slot) = rt.program.global_index.get(name) else {
+            warn_once!("NekoMaid: the UI does not declare a global variable named `{name}`");
+            return;
+        };
+        if let Some(v) = self.engine_vars.get_mut(slot as usize) {
+            *v = Some(value.clone());
+        }
+        rt.set_global(slot, value);
+    }
+
+    /// Gets the current value of a global variable.
+    pub fn get_var(&self, name: &str) -> Option<&Value> {
+        match &self.runtime {
+            Some(rt) => rt.get_global(*rt.program.global_index.get(name)?),
+            None => self.pending_vars.get(name),
+        }
+    }
+
+    /// Appends an item to a list variable, firing `on push` triggers.
+    pub fn push_var(&mut self, name: &str, item: impl Into<Value>) {
+        let mut list = match self.get_var(name) {
+            Some(Value::List(l)) => l.clone(),
+            _ => Arc::new(Vec::new()),
+        };
+        Arc::make_mut(&mut list).push(item.into());
+        self.set_var(name, Value::List(list));
+    }
+
+    /// Emits an event to the UI, triggering its `on event` blocks.
+    pub fn emit(&mut self, value: impl Into<Value>) {
+        let value = value.into();
+        match &mut self.runtime {
+            Some(rt) => rt.emit(value),
+            None => self.pending_events.push(value),
+        }
+    }
+
+    /// Forces the tree to be rebuilt from its asset.
+    pub fn rebuild(&mut self) {
+        self.needs_build = true;
+    }
+
+    /// Returns the compiled program, once loaded.
+    pub fn program(&self) -> Option<&Arc<Program>> {
+        self.runtime.as_ref().map(|rt| &rt.program)
+    }
+
+    /// Returns the `$value` of an interactive element in this tree.
+    pub fn element_value(&self, element: &NekoElement) -> Option<&Value> {
+        self.runtime.as_ref()?.intrinsic(element.id)
+    }
+
+    /// Rebuilds the runtime from a program, keeping engine-set variables.
+    pub(crate) fn build(&mut self, program: Arc<Program>) {
+        // Carry over variables from the previous program.
+        let mut carried: Vec<(String, Value)> = Vec::new();
+        if let Some(old) = &self.runtime {
+            for (slot, v) in self.engine_vars.iter().enumerate() {
+                if let Some(v) = v {
+                    carried.push((old.program.globals[slot].to_string(), v.clone()));
+                }
+            }
+        }
+        carried.extend(self.pending_vars.drain());
+
+        self.engine_vars = vec![None; program.globals.len()];
+        let mut rt = Runtime::new(program);
+        for (name, value) in carried {
+            if let Some(&slot) = rt.program.global_index.get(name.as_str()) {
+                self.engine_vars[slot as usize] = Some(value.clone());
+                rt.set_global(slot, value);
+            } else {
+                warn!("NekoMaid: the UI does not declare a global variable named `{name}`");
+            }
+        }
+        for e in self.pending_events.drain(..) {
+            rt.emit(e);
+        }
+        self.runtime = Some(rt);
+        self.needs_build = false;
+    }
+
+    /// Removes the runtime, e.g. after the asset failed to load.
+    pub(crate) fn clear(&mut self) {
+        if let Some(old) = self.runtime.take() {
+            for (slot, v) in self.engine_vars.iter().enumerate() {
+                if let Some(v) = v {
+                    self.pending_vars
+                        .insert(old.program.globals[slot].to_string(), v.clone());
+                }
+            }
+        }
+        self.engine_vars.clear();
+    }
+}
+
+/// A component on every entity spawned by a NekoMaid tree.
+#[derive(Component, Debug, Clone, Copy)]
+pub struct NekoElement {
+    /// The tree entity.
+    pub(crate) tree: Entity,
+    /// The element id within the tree.
+    pub(crate) id: Id,
+}
+
+impl NekoElement {
+    /// Returns the entity of the [`NekoUITree`] this element belongs to.
+    pub fn tree(&self) -> Entity {
+        self.tree
+    }
+}
+
+/// A message sent when the UI emits an event, through `emit` statements.
+///
+/// ```no_run
+/// # use bevy::prelude::*;
+/// # use neko_maid::prelude::*;
+/// fn on_ui_event(mut events: MessageReader<NekoEvent>) {
+///     for event in events.read() {
+///         if event.value == Value::from("start game") {
+///             // ...
+///         }
+///     }
+/// }
+/// ```
+#[derive(Message, Debug, Clone, PartialEq)]
+pub struct NekoEvent {
+    /// The tree that emitted the event.
+    pub tree: Entity,
+    /// The element that emitted the event, if it still exists.
+    pub element: Option<Entity>,
+    /// The emitted value.
+    pub value: Value,
+}

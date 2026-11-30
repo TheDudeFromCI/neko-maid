@@ -1,0 +1,243 @@
+use pretty_assertions::assert_eq;
+
+use super::ast::*;
+use super::*;
+use crate::value::Value;
+
+fn lit(e: &Expr) -> &Value {
+    match &e.kind {
+        ExprKind::Lit(v) => v,
+        k => panic!("expected literal, found {k:?}"),
+    }
+}
+
+#[test]
+fn literals() {
+    assert_eq!(lit(&parse_expr("12").unwrap()), &Value::Number(12.0));
+    assert_eq!(lit(&parse_expr("50px").unwrap()), &Value::Pixels(50.0));
+    assert_eq!(lit(&parse_expr("75.3%").unwrap()), &Value::Percent(75.3));
+    assert_eq!(lit(&parse_expr("1.5s").unwrap()), &Value::Number(1.5));
+    assert_eq!(lit(&parse_expr("250ms").unwrap()), &Value::Number(0.25));
+    assert_eq!(lit(&parse_expr("true").unwrap()), &Value::Bool(true));
+    assert_eq!(lit(&parse_expr("null").unwrap()), &Value::Null);
+    assert_eq!(
+        lit(&parse_expr("'single'").unwrap()),
+        &Value::from("single")
+    );
+    assert_eq!(lit(&parse_expr("`tick`").unwrap()), &Value::from("tick"));
+    assert_eq!(lit(&parse_expr(r#""a\"b""#).unwrap()), &Value::from("a\"b"));
+    assert_eq!(lit(&parse_expr("auto").unwrap()), &Value::from("auto"));
+    assert_eq!(
+        lit(&parse_expr("#abc").unwrap()),
+        &Value::Color(bevy::color::Srgba::hex("aabbcc").unwrap().into())
+    );
+}
+
+#[test]
+fn bad_literals() {
+    assert!(parse_expr("#abcde").is_err());
+    assert!(parse_expr("5em").is_err());
+    assert!(parse_expr("\"unterminated").is_err());
+}
+
+#[test]
+fn precedence() {
+    let e = parse_expr("1 + 2 * 3").unwrap();
+    let ExprKind::Binary(BinaryOp::Add, _, rhs) = e.kind else {
+        panic!()
+    };
+    assert!(matches!(rhs.kind, ExprKind::Binary(BinaryOp::Mul, _, _)));
+
+    let e = parse_expr("not $a and $b").unwrap();
+    assert!(matches!(e.kind, ExprKind::Binary(BinaryOp::And, _, _)));
+
+    let e = parse_expr("not $a == $b").unwrap();
+    let ExprKind::Unary(UnaryOp::Not, inner) = e.kind else {
+        panic!()
+    };
+    assert!(matches!(inner.kind, ExprKind::Binary(BinaryOp::Eq, _, _)));
+
+    let e = parse_expr("2 ^ 3 ^ 2").unwrap();
+    let ExprKind::Binary(BinaryOp::Pow, _, rhs) = e.kind else {
+        panic!()
+    };
+    assert!(matches!(rhs.kind, ExprKind::Binary(BinaryOp::Pow, _, _)));
+}
+
+#[test]
+fn complex_expressions() {
+    parse_expr("[1, 'apple', 23px, [`another list`, #abc],]").unwrap();
+    parse_expr("{ color: #fff, width: 50%, 'quoted key': 1 }").unwrap();
+    parse_expr("if $a > 1 then \"big\" else \"small\"").unwrap();
+    parse_expr("$enemies[0].name").unwrap();
+    parse_expr("starts_with($e, \"found\")").unwrap();
+    parse_expr("0..10").unwrap();
+    parse_expr("12px * $scale").unwrap();
+}
+
+#[test]
+fn spec_examples_parse() {
+    let src = r#"
+// Draw a red box.
+layout div {
+  background-color: red;
+  width: 100px;
+  height: 75%;
+}
+
+var scale = 1.0;
+
+layout p {
+  local fs = 12px * $scale;
+  font-size: $fs;
+}
+
+style div {
+  with * !tooltip {
+    with span +name-slot {
+      font-size: 20px;
+    }
+  }
+}
+
+def h1 {
+  input text = "Header";
+  local math = 1 + 2;
+  layout p {
+    font-size: 24px;
+    text: $text;
+  }
+}
+
+layout div {
+  layout h1 {
+    text: "My Header";
+    color: blue;
+    margin: auto;
+  }
+}
+
+def card {
+  layout div {
+    with div { output head; }
+    with div { output body; }
+  }
+}
+
+layout card {
+  with p in head {}
+}
+
+var status-effects = [];
+var god-mode = false;
+
+layout div {
+  with effect
+      for local e of $status-effects
+      if not $god-mode {
+    text: $e.name;
+  }
+}
+
+style effect if $god-mode {
+  color: blue;
+}
+
+layout div {
+  local big-enough = $scale > 1.5;
+  class big if $big-enough;
+}
+
+layout img {
+  src: "assets/spinner.png";
+  on load {
+    play spin
+      for 1.5s
+      then play none;
+  }
+}
+
+animation spin {
+  time: 0.25s;
+  loop: true;
+  keyframes {
+    0 { rotation: 0; }
+    1 { rotation: 360; }
+  }
+}
+
+layout div {
+  on change($star) if $star {
+    play rainbow;
+  }
+}
+
+layout button {
+  emit "button pressed" on down;
+}
+
+layout slider {
+  emit "selected " + $value on changed;
+}
+
+layout toast {
+  on event local e
+      if starts_with($e, "found") {
+    text: $e;
+    play fade-in;
+  }
+}
+"#;
+    let module = parse(src).unwrap();
+    assert_eq!(module.items.len(), 19);
+}
+
+#[test]
+fn layout_modifiers() {
+    let m = parse("layout div { with p in head for local e of $list if $e > 1; }").unwrap();
+    let Item::Layout(l) = &m.items[0] else {
+        panic!()
+    };
+    let BodyItem::Child(c) = &l.body[0] else {
+        panic!()
+    };
+    assert_eq!(c.output.as_ref().unwrap().name, "head");
+    assert_eq!(c.for_each.as_ref().unwrap().0.name, "e");
+    assert!(c.condition.is_some());
+}
+
+#[test]
+fn play_chain() {
+    let m = parse("layout div { on load { play a for 1s then play b for 2s then play none; } }")
+        .unwrap();
+    let Item::Layout(l) = &m.items[0] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &l.body[0] else {
+        panic!()
+    };
+    let Action::Play(p) = &t.actions[0] else {
+        panic!()
+    };
+    assert_eq!(p.animation.name, "a");
+    let b = p.then.as_ref().unwrap();
+    assert_eq!(b.animation.name, "b");
+    assert_eq!(b.then.as_ref().unwrap().animation.name, "none");
+}
+
+#[test]
+fn errors_have_positions() {
+    let err = parse("layout div {\n  width 100px;\n}").unwrap_err();
+    assert_eq!(err.span.line, 2);
+
+    let err = parse("var x: 5;").unwrap_err();
+    assert!(err.message.contains("`=`"), "{}", err.message);
+
+    let err = parse("local x = 5;").unwrap_err();
+    assert!(err.message.contains("var"), "{}", err.message);
+}
+
+#[test]
+fn comments() {
+    parse("/* block\n comment */ layout div; // line comment").unwrap();
+}

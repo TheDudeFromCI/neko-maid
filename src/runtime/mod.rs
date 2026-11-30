@@ -1,0 +1,921 @@
+//! The reactive runtime that turns a compiled [`Program`] into a live element
+//! tree.
+//!
+//! Every variable, dynamic property, condition and loop source is a *cell* in
+//! a dependency graph. When a global variable changes, only the cells that
+//! (transitively) depend on it are re-evaluated, in height order so that
+//! each cell is evaluated at most once per update. Cells whose value did not
+//! change stop the propagation. The results are collected as a minimal set of
+//! dirty `(element, property)` pairs plus structural changes, which the Bevy
+//! layer then applies.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, VecDeque};
+use std::sync::Arc;
+
+use bevy::platform::collections::HashSet;
+use bevy::prelude::*;
+use smallvec::SmallVec;
+
+pub(crate) mod arena;
+mod build;
+mod effects;
+mod style;
+
+#[cfg(test)]
+mod tests;
+
+use arena::{Arena, Id};
+
+use crate::compile::expr::{CExpr, ExprSrc, eval};
+use crate::compile::props::{InteractionKind, NativeKind, PropId};
+use crate::compile::{EmitTpl, PlayTpl, Program, TriggerTpl};
+use crate::value::Value;
+
+/// A bound value source: a constant or a cell.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum BSrc {
+    /// A constant.
+    Const(Value),
+    /// A cell.
+    Cell(Id),
+}
+
+/// How a cell computes its value.
+#[derive(Debug)]
+pub(crate) enum CellKind {
+    /// The value is set externally. (Globals, loop items, `$value`.)
+    Source,
+    /// The value is computed from an expression.
+    Expr {
+        /// The expression.
+        expr: Arc<CExpr>,
+        /// The cells for each of the expression's references.
+        deps: SmallVec<[Id; 4]>,
+    },
+    /// A widget input, which takes its value from the usage site, a style or
+    /// its default.
+    Input {
+        /// The realized element at the root of the widget.
+        elem: Id,
+        /// The widget.
+        widget: u32,
+        /// The input index.
+        input: u16,
+        /// The value assigned at the usage site.
+        usage: Option<BSrc>,
+        /// The default value.
+        default: BSrc,
+    },
+}
+
+/// A side effect triggered when a cell's value changes.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Effect {
+    /// A property source of an element changed.
+    ElemProp(Id, PropId),
+    /// A style property changed.
+    StyleProp(u32, PropId),
+    /// A style condition changed.
+    StyleCond(u32),
+    /// A conditional class changed.
+    ClassCond(Id, u16),
+    /// An `if` modifier changed.
+    If(Id),
+    /// A `for` list changed.
+    For(Id),
+    /// A watched value of a `changed`/`push` trigger changed.
+    Trigger(Id, u16),
+}
+
+/// A reactive value.
+#[derive(Debug)]
+pub(crate) struct Cell {
+    /// The current value.
+    pub value: Value,
+    /// How the value is computed.
+    pub kind: CellKind,
+    /// The topological height. Cells only depend on lower cells.
+    pub height: u32,
+    /// Cells that depend on this one.
+    pub dependents: Vec<Id>,
+    /// Effects to run when this cell changes.
+    pub effects: Vec<Effect>,
+    /// Whether the cell is waiting in the update queue.
+    pub queued: bool,
+}
+
+/// A runtime variable frame.
+#[derive(Debug)]
+pub(crate) struct Frame {
+    /// The frame template.
+    pub tpl: u32,
+    /// The parent frame.
+    pub parent: Option<Id>,
+    /// The cell of each slot.
+    pub slots: Vec<Id>,
+}
+
+/// An item of a realized children list.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum FragItem {
+    /// An element.
+    Elem(Id),
+    /// A fragment whose items are spliced in.
+    Frag(Id),
+}
+
+/// Something owned by a fragment, destroyed along with it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Owned {
+    /// A cell.
+    Cell(Id),
+    /// A frame.
+    Frame(Id),
+    /// An element.
+    Elem(Id),
+    /// A fragment.
+    Frag(Id),
+    /// A widget instance.
+    Inst(Id),
+}
+
+/// The context in which a node is instantiated.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Ctx {
+    /// The variable frame.
+    pub frame: Id,
+    /// The widget instance whose definition contains the node.
+    pub inst: Option<Id>,
+    /// The realized parent element. `None` for the tree root.
+    pub parent: Option<Id>,
+}
+
+/// The kind of a fragment.
+#[derive(Debug)]
+pub(crate) enum FragKind {
+    /// A fixed list of items.
+    Static,
+    /// An `if` modifier.
+    If {
+        /// The node.
+        node: u32,
+        /// The instantiation context.
+        ctx: Ctx,
+        /// The condition cell.
+        cond: Id,
+        /// Whether the content is shown.
+        shown: bool,
+    },
+    /// A `for` modifier.
+    For {
+        /// The node.
+        node: u32,
+        /// The instantiation context.
+        ctx: Ctx,
+        /// The list cell.
+        list: BSrc,
+        /// The item cell of each iteration.
+        items: Vec<Id>,
+    },
+}
+
+/// A dynamic part of a children list.
+#[derive(Debug)]
+pub(crate) struct Frag {
+    /// The kind.
+    pub kind: FragKind,
+    /// Things created for the current content.
+    pub owned: Vec<Owned>,
+    /// The realized items.
+    pub items: Vec<FragItem>,
+}
+
+/// A widget instance, used to resolve `output` placeholders.
+#[derive(Debug)]
+pub(crate) struct Inst {
+    /// The widget usage.
+    pub usage: TplRef,
+    /// The frame of the usage site.
+    pub frame: Id,
+    /// The instance containing the usage site.
+    pub inst: Option<Id>,
+}
+
+/// A reference to an element template.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum TplRef {
+    /// The element of a node.
+    Node(u32),
+    /// The root layout of a widget.
+    Widget(u32),
+}
+
+/// A style candidate of an element.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cand {
+    /// The style.
+    pub style: u32,
+    /// Whether the style currently applies.
+    pub active: bool,
+    /// Whether the element is registered in the style's active list.
+    pub registered: bool,
+}
+
+/// A custom widget level of an element.
+#[derive(Debug, Clone)]
+pub(crate) struct Level {
+    /// The widget.
+    pub widget: u32,
+    /// The input cells.
+    pub inputs: SmallVec<[Id; 4]>,
+}
+
+/// A bound trigger.
+#[derive(Debug, Clone)]
+pub(crate) struct BoundTrigger {
+    /// The template.
+    pub tpl: Arc<TriggerTpl>,
+    /// The frame the trigger was declared in.
+    pub frame: Id,
+}
+
+/// A bound emit.
+#[derive(Debug, Clone)]
+pub(crate) struct BoundEmit {
+    /// The template.
+    pub tpl: Arc<EmitTpl>,
+    /// The frame the emit was declared in.
+    pub frame: Id,
+}
+
+/// A running animation.
+#[derive(Debug, Clone)]
+pub(crate) struct AnimState {
+    /// The animation, or `None` while waiting on `play none for ...`.
+    pub anim: Option<u32>,
+    /// Seconds since the animation started.
+    pub elapsed: f32,
+    /// The cycle duration.
+    pub time: f32,
+    /// Whether the animation loops.
+    pub looping: bool,
+    /// The easing function.
+    pub ease: Ease,
+    /// The evaluated keyframes.
+    pub keyframes: Vec<(f32, Vec<(PropId, Value)>)>,
+    /// How long to play before moving on to the next queued animation.
+    pub limit: Option<f32>,
+    /// The animations queued with `then`.
+    pub queue: VecDeque<(Option<u32>, Option<f32>)>,
+    /// Whether the animation finished and is holding its last frame.
+    pub finished: bool,
+}
+
+/// Easing functions.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Ease {
+    /// Constant speed.
+    Linear,
+    /// Slow start.
+    In,
+    /// Slow end.
+    Out,
+    /// Slow start and end.
+    InOut,
+}
+
+/// A realized native element.
+#[derive(Debug)]
+pub(crate) struct Elem {
+    /// The Bevy entity, once spawned.
+    pub entity: Option<Entity>,
+    /// An internal child entity, like the thumb of a slider.
+    pub internal: Option<Entity>,
+    /// The native widget kind.
+    pub native: NativeKind,
+    /// The realized parent element.
+    pub parent: Option<Id>,
+    /// The widget names this element answers to in selectors.
+    pub names: SmallVec<[u16; 2]>,
+    /// The custom widget levels, outermost first.
+    pub levels: SmallVec<[Level; 1]>,
+    /// The current classes.
+    pub classes: SmallVec<[u16; 4]>,
+    /// Class declarations. A class is present if any of its declarations is
+    /// unconditional or has a truthy condition.
+    pub class_decls: SmallVec<[(u16, Option<Id>); 4]>,
+    /// Native classes currently set. (hover, down, focused, disabled)
+    pub native_classes: SmallVec<[u16; 2]>,
+    /// Layout properties, sorted by id.
+    pub fields: Vec<(PropId, BSrc)>,
+    /// Properties assigned by `on` blocks.
+    pub overrides: Vec<(PropId, Value)>,
+    /// Properties set by the running animation.
+    pub anim_values: Vec<(PropId, Value)>,
+    /// The running animation.
+    pub anim: Option<AnimState>,
+    /// The style candidates, sorted by style index.
+    pub cands: Vec<Cand>,
+    /// Properties that need to be re-applied.
+    pub dirty: SmallVec<[PropId; 8]>,
+    /// Whether the element is in the dirty list.
+    pub in_dirty_list: bool,
+    /// The realized children.
+    pub children: Vec<FragItem>,
+    /// `on` blocks.
+    pub triggers: Vec<BoundTrigger>,
+    /// `emit` statements.
+    pub emits: Vec<BoundEmit>,
+    /// The `$value` cell, for interactive widgets.
+    pub intrinsic: Option<Id>,
+    /// The last resolved `value` property.
+    pub value_prop: Value,
+}
+
+/// An event emitted by the UI.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutgoingEvent {
+    /// The entity of the element that emitted the event.
+    pub entity: Option<Entity>,
+    /// The event value.
+    pub value: Value,
+}
+
+/// The maximum number of event dispatch rounds per update, guarding against
+/// `on event` handlers that endlessly emit new events.
+const MAX_EVENT_ROUNDS: usize = 64;
+
+/// The live state of a NekoMaid UI tree.
+pub(crate) struct Runtime {
+    /// The program.
+    pub program: Arc<Program>,
+    /// All cells.
+    pub cells: Arena<Cell>,
+    /// All frames.
+    pub frames: Arena<Frame>,
+    /// All elements.
+    pub elems: Arena<Elem>,
+    /// All fragments.
+    pub frags: Arena<Frag>,
+    /// All widget instances.
+    pub insts: Arena<Inst>,
+    /// The global frame.
+    pub global_frame: Id,
+    /// Per style runtime data.
+    pub styles: Vec<StyleRt>,
+    /// The highest height of any style cell.
+    pub max_style_height: u32,
+    /// The top level items.
+    pub root_children: Vec<FragItem>,
+    /// The owner stack used while building fragments.
+    pub owners: Vec<Vec<Owned>>,
+    /// The update queue, ordered by height.
+    pub queue: BinaryHeap<Reverse<(u32, u32, u32)>>,
+    /// Effects waiting to run, with the cell's previous value.
+    pub effects: Vec<(Effect, Value, Value)>,
+    /// Elements with dirty properties.
+    pub dirty_elems: Vec<Id>,
+    /// Elements whose `value` or `disabled` property must be re-checked.
+    pub behavior_dirty: Vec<Id>,
+    /// Elements that were created since the last sync.
+    pub spawned: Vec<Id>,
+    /// Entities to despawn.
+    pub despawned: Vec<Entity>,
+    /// Parents whose children changed. `None` is the tree root.
+    pub children_dirty: Vec<Option<Id>>,
+    /// Elements listening for `on event`.
+    pub event_handlers: Vec<(Id, u16)>,
+    /// Events waiting to be dispatched to `on event` handlers.
+    pub pending_events: VecDeque<Value>,
+    /// `on load` triggers waiting to fire.
+    pub pending_loads: Vec<(Id, u16)>,
+    /// Elements with a running animation.
+    pub animating: Vec<Id>,
+    /// Events for the engine.
+    pub outgoing: Vec<OutgoingEvent>,
+    /// Evaluation errors that were already reported.
+    pub reported: HashSet<String>,
+}
+
+/// Per style runtime data.
+#[derive(Debug, Default)]
+pub(crate) struct StyleRt {
+    /// The property sources, parallel to the template's properties.
+    pub props: Vec<BSrc>,
+    /// The condition.
+    pub cond: Option<BSrc>,
+    /// Elements this style could match. Only tracked for dynamic conditions.
+    pub cand_elems: Vec<Id>,
+    /// Elements this style is active on. Only tracked for dynamic properties.
+    pub active_elems: Vec<Id>,
+    /// Whether any property is dynamic.
+    pub has_dyn_props: bool,
+}
+
+impl Runtime {
+    /// Creates a runtime and builds the initial tree.
+    pub fn new(program: Arc<Program>) -> Self {
+        let mut rt = Runtime {
+            program: program.clone(),
+            cells: Arena::default(),
+            frames: Arena::default(),
+            elems: Arena::default(),
+            frags: Arena::default(),
+            insts: Arena::default(),
+            global_frame: Id::NULL,
+            styles: Vec::new(),
+            max_style_height: 0,
+            root_children: Vec::new(),
+            owners: vec![Vec::new()],
+            queue: BinaryHeap::new(),
+            effects: Vec::new(),
+            dirty_elems: Vec::new(),
+            behavior_dirty: Vec::new(),
+            spawned: Vec::new(),
+            despawned: Vec::new(),
+            children_dirty: Vec::new(),
+            event_handlers: Vec::new(),
+            pending_events: VecDeque::new(),
+            pending_loads: Vec::new(),
+            animating: Vec::new(),
+            outgoing: Vec::new(),
+            reported: HashSet::new(),
+        };
+        rt.build();
+        rt.settle();
+        rt
+    }
+
+    /// Reports an evaluation error once.
+    pub fn report(&mut self, message: String) {
+        if self.reported.len() < 256 && self.reported.insert(message.clone()) {
+            warn!("NekoMaid: {message}");
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Cells
+    // ------------------------------------------------------------------
+
+    /// Records an owned object in the current owner.
+    pub fn own(&mut self, o: Owned) {
+        if let Some(top) = self.owners.last_mut() {
+            top.push(o);
+        }
+    }
+
+    /// Creates a source cell.
+    pub fn new_source(&mut self, value: Value) -> Id {
+        let id = self.cells.insert(Cell {
+            value,
+            kind: CellKind::Source,
+            height: 0,
+            dependents: Vec::new(),
+            effects: Vec::new(),
+            queued: false,
+        });
+        self.own(Owned::Cell(id));
+        id
+    }
+
+    /// Creates an expression cell and evaluates it.
+    pub fn new_expr(&mut self, expr: Arc<CExpr>, deps: SmallVec<[Id; 4]>) -> Id {
+        let mut height = 0;
+        for d in &deps {
+            if let Some(c) = self.cells.get(*d) {
+                height = height.max(c.height + 1);
+            }
+        }
+        let value = self.eval_deps(&expr, &deps);
+        let id = self.cells.insert(Cell {
+            value,
+            kind: CellKind::Expr {
+                expr,
+                deps: deps.clone(),
+            },
+            height,
+            dependents: Vec::new(),
+            effects: Vec::new(),
+            queued: false,
+        });
+        for d in &deps {
+            if let Some(c) = self.cells.get_mut(*d) {
+                c.dependents.push(id);
+            }
+        }
+        self.own(Owned::Cell(id));
+        id
+    }
+
+    /// Evaluates an expression whose references are bound to cells.
+    fn eval_deps(&mut self, expr: &CExpr, deps: &[Id]) -> Value {
+        let cells = &self.cells;
+        let get = |i: u16| {
+            cells
+                .get(deps[i as usize])
+                .map(|c| c.value.clone())
+                .unwrap_or_default()
+        };
+        match eval(&expr.root, &get) {
+            Ok(v) => v,
+            Err(e) => {
+                self.report(e);
+                Value::Null
+            }
+        }
+    }
+
+    /// Reads a bound source.
+    #[inline]
+    pub fn read(&self, src: &BSrc) -> Value {
+        match src {
+            BSrc::Const(v) => v.clone(),
+            BSrc::Cell(c) => self
+                .cells
+                .get(*c)
+                .map(|c| c.value.clone())
+                .unwrap_or_default(),
+        }
+    }
+
+    /// Reads a bound source by reference.
+    #[inline]
+    pub fn read_ref<'a>(&'a self, src: &'a BSrc) -> Option<&'a Value> {
+        match src {
+            BSrc::Const(v) => Some(v),
+            BSrc::Cell(c) => self.cells.get(*c).map(|c| &c.value),
+        }
+    }
+
+    /// Adds an effect to a cell.
+    pub fn add_effect(&mut self, cell: Id, effect: Effect) {
+        if let Some(c) = self.cells.get_mut(cell) {
+            c.effects.push(effect);
+        }
+    }
+
+    /// Adds a dependency edge.
+    pub fn add_dependent(&mut self, cell: Id, dependent: Id) {
+        if let Some(c) = self.cells.get_mut(cell)
+            && !c.dependents.contains(&dependent)
+        {
+            c.dependents.push(dependent);
+        }
+    }
+
+    /// Queues a cell for re-evaluation.
+    pub fn mark_dirty(&mut self, id: Id) {
+        if let Some(c) = self.cells.get_mut(id)
+            && !c.queued
+        {
+            c.queued = true;
+            self.queue.push(Reverse((c.height, id.idx, id.generation)));
+        }
+    }
+
+    /// Sets the value of a source cell, propagating the change.
+    pub fn set_source(&mut self, id: Id, value: Value) {
+        let Some(c) = self.cells.get_mut(id) else {
+            return;
+        };
+        if c.value == value {
+            return;
+        }
+        c.kind = CellKind::Source;
+        let old = std::mem::replace(&mut c.value, value);
+        self.changed(id, old);
+    }
+
+    /// Notifies dependents and effects that a cell changed.
+    fn changed(&mut self, id: Id, old: Value) {
+        let c = &mut self.cells[id];
+        let mut dependents = std::mem::take(&mut c.dependents);
+        let mut effects = std::mem::take(&mut c.effects);
+        let new = c.value.clone();
+
+        dependents.retain(|d| self.cells.contains(*d));
+        for d in &dependents {
+            self.mark_dirty(*d);
+        }
+        effects.retain(|e| self.effect_alive(e));
+        for e in &effects {
+            self.effects.push((e.clone(), old.clone(), new.clone()));
+        }
+        if let Some(c) = self.cells.get_mut(id) {
+            dependents.append(&mut c.dependents);
+            c.dependents = dependents;
+            effects.append(&mut c.effects);
+            c.effects = effects;
+        }
+    }
+
+    /// Recomputes a cell's value.
+    fn compute(&mut self, id: Id) -> Option<Value> {
+        let c = self.cells.get(id)?;
+        match &c.kind {
+            CellKind::Source => None,
+            CellKind::Expr { expr, deps } => {
+                let (expr, deps) = (expr.clone(), deps.clone());
+                Some(self.eval_deps(&expr, &deps))
+            }
+            CellKind::Input {
+                elem,
+                widget,
+                input,
+                usage,
+                default,
+            } => {
+                if let Some(u) = usage {
+                    let v = self.read(u);
+                    if !v.is_null() {
+                        return Some(v);
+                    }
+                }
+                if let Some(v) = self.style_input(*elem, *widget, *input) {
+                    return Some(v);
+                }
+                Some(self.read(default))
+            }
+        }
+    }
+
+    /// Runs the update queue until no cells or effects are pending.
+    pub fn propagate(&mut self) {
+        loop {
+            while let Some(Reverse((_, idx, generation))) = self.queue.pop() {
+                let id = Id { idx, generation };
+                let Some(c) = self.cells.get_mut(id) else {
+                    continue;
+                };
+                c.queued = false;
+                let Some(new) = self.compute(id) else {
+                    continue;
+                };
+                let c = &mut self.cells[id];
+                if c.value == new {
+                    continue;
+                }
+                let old = std::mem::replace(&mut c.value, new);
+                self.changed(id, old);
+            }
+
+            if self.effects.is_empty() && self.behavior_dirty.is_empty() {
+                break;
+            }
+            let effects = std::mem::take(&mut self.effects);
+            for (e, old, new) in effects {
+                self.run_effect(e, old, new);
+            }
+            let behavior = std::mem::take(&mut self.behavior_dirty);
+            for e in behavior {
+                self.update_behavior(e);
+            }
+        }
+    }
+
+    /// Propagates changes, then fires pending triggers and events until the
+    /// tree is stable.
+    pub fn settle(&mut self) {
+        self.propagate();
+        let mut rounds = 0;
+        loop {
+            let loads = std::mem::take(&mut self.pending_loads);
+            for (e, t) in loads {
+                self.fire_trigger(e, t, Value::Null);
+            }
+            if let Some(ev) = self.pending_events.pop_front() {
+                rounds += 1;
+                if rounds > MAX_EVENT_ROUNDS {
+                    self.report("too many events emitted in a single frame; are `on event` handlers emitting events in a loop?".into());
+                    self.pending_events.clear();
+                } else {
+                    self.dispatch_event(ev);
+                }
+            }
+            self.propagate();
+            if self.pending_loads.is_empty() && self.pending_events.is_empty() {
+                break;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Frames and expressions
+    // ------------------------------------------------------------------
+
+    /// Finds the cell of a variable reference, starting at `frame`.
+    pub fn lookup(&self, frame: Id, frame_tpl: u32, slot: u16) -> Option<Id> {
+        let mut f = frame;
+        loop {
+            let fr = self.frames.get(f)?;
+            if fr.tpl == frame_tpl {
+                return fr.slots.get(slot as usize).copied();
+            }
+            f = fr.parent?;
+        }
+    }
+
+    /// Binds an expression in a frame, creating a cell if it is dynamic.
+    pub fn bind(&mut self, src: &ExprSrc, frame: Id) -> BSrc {
+        match src {
+            ExprSrc::Const(v) => BSrc::Const(v.clone()),
+            ExprSrc::Dyn(e) => {
+                let mut deps = SmallVec::new();
+                for r in &e.refs {
+                    deps.push(self.lookup(frame, r.frame, r.slot).unwrap_or(Id::NULL));
+                }
+                BSrc::Cell(self.new_expr(e.clone(), deps))
+            }
+        }
+    }
+
+    /// Binds an expression, always returning a cell.
+    pub fn bind_cell(&mut self, src: &ExprSrc, frame: Id) -> Id {
+        match self.bind(src, frame) {
+            BSrc::Cell(c) => c,
+            BSrc::Const(v) => self.new_source(v),
+        }
+    }
+
+    /// Evaluates an expression once, in a frame, with an optional trigger
+    /// argument.
+    pub fn eval_in(&mut self, src: &ExprSrc, frame: Id, arg: Option<(u32, &Value)>) -> Value {
+        match src {
+            ExprSrc::Const(v) => v.clone(),
+            ExprSrc::Dyn(e) => {
+                let mut vals: SmallVec<[Value; 4]> = SmallVec::new();
+                for r in &e.refs {
+                    let v = match arg {
+                        Some((af, v)) if af == r.frame => v.clone(),
+                        _ => self
+                            .lookup(frame, r.frame, r.slot)
+                            .and_then(|c| self.cells.get(c))
+                            .map(|c| c.value.clone())
+                            .unwrap_or_default(),
+                    };
+                    vals.push(v);
+                }
+                match eval(&e.root, &|i| vals[i as usize].clone()) {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.report(err);
+                        Value::Null
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Public API used by the Bevy layer
+    // ------------------------------------------------------------------
+
+    /// Sets a global variable by slot.
+    pub fn set_global(&mut self, slot: u16, value: Value) {
+        if let Some(cell) = self.frames[self.global_frame]
+            .slots
+            .get(slot as usize)
+            .copied()
+        {
+            self.set_source(cell, value);
+        }
+    }
+
+    /// Gets a global variable by slot.
+    pub fn get_global(&self, slot: u16) -> Option<&Value> {
+        let cell = *self.frames[self.global_frame].slots.get(slot as usize)?;
+        self.cells.get(cell).map(|c| &c.value)
+    }
+
+    /// Queues an event for `on event` handlers.
+    pub fn emit(&mut self, value: Value) {
+        self.pending_events.push_back(value);
+    }
+
+    /// Advances animations and settles all pending changes.
+    pub fn update(&mut self, dt: f32) {
+        if !self.animating.is_empty() {
+            self.tick_animations(dt);
+        }
+        self.settle();
+    }
+
+    /// Returns whether the element is alive and not disabled.
+    pub fn is_enabled(&self, elem: Id) -> bool {
+        let Some(e) = self.elems.get(elem) else {
+            return false;
+        };
+        let disabled = self
+            .program
+            .native_class(crate::compile::props::native_class::DISABLED);
+        !e.native_classes.contains(&disabled)
+    }
+
+    /// Sets or clears a native class (`hover`, `down`, `focused`).
+    pub fn set_native_class(&mut self, elem: Id, class: &str, on: bool) {
+        let id = self.program.native_class(class);
+        let Some(e) = self.elems.get_mut(elem) else {
+            return;
+        };
+        let has = e.native_classes.contains(&id);
+        if has == on {
+            return;
+        }
+        if on {
+            e.native_classes.push(id);
+        } else {
+            e.native_classes.retain(|c| *c != id);
+        }
+        self.refresh_class(elem, id);
+    }
+
+    /// Runs the `emit` statements of an element for an interaction.
+    pub fn interact(&mut self, elem: Id, kind: InteractionKind) {
+        let Some(e) = self.elems.get(elem) else {
+            return;
+        };
+        let entity = e.entity;
+        let emits: SmallVec<[BoundEmit; 2]> = e
+            .emits
+            .iter()
+            .filter(|b| b.tpl.on == kind)
+            .cloned()
+            .collect();
+        for b in emits {
+            if let Some(c) = &b.tpl.condition
+                && !self.eval_in(c, b.frame, None).truthy()
+            {
+                continue;
+            }
+            let value = self.eval_in(&b.tpl.value, b.frame, None);
+            self.outgoing.push(OutgoingEvent {
+                entity,
+                value: value.clone(),
+            });
+            self.pending_events.push_back(value);
+        }
+    }
+
+    /// Returns the `$value` of an interactive element.
+    pub fn intrinsic(&self, elem: Id) -> Option<&Value> {
+        let cell = self.elems.get(elem)?.intrinsic?;
+        self.cells.get(cell).map(|c| &c.value)
+    }
+
+    /// Sets the `$value` of an interactive element, as the user would.
+    pub fn set_intrinsic(&mut self, elem: Id, value: Value) {
+        let Some(cell) = self.elems.get(elem).and_then(|e| e.intrinsic) else {
+            return;
+        };
+        if self.cells.get(cell).is_some_and(|c| c.value == value) {
+            return;
+        }
+        self.set_source(cell, value);
+        self.interact(elem, InteractionKind::Changed);
+    }
+
+    /// Takes the list of elements with dirty properties.
+    pub fn take_dirty(&mut self) -> Vec<(Id, SmallVec<[PropId; 8]>)> {
+        let list = std::mem::take(&mut self.dirty_elems);
+        let mut out = Vec::with_capacity(list.len());
+        for id in list {
+            if let Some(e) = self.elems.get_mut(id) {
+                e.in_dirty_list = false;
+                out.push((id, std::mem::take(&mut e.dirty)));
+            }
+        }
+        out
+    }
+
+    /// Returns the entities of the realized children of an element, or of
+    /// the root when `parent` is `None`.
+    pub fn realized_children(&self, parent: Option<Id>, out: &mut Vec<Entity>) {
+        let items = match parent {
+            Some(p) => match self.elems.get(p) {
+                Some(e) => &e.children,
+                None => return,
+            },
+            None => &self.root_children,
+        };
+        self.collect_items(items, out);
+    }
+
+    /// Collects the entities of a list of items.
+    fn collect_items(&self, items: &[FragItem], out: &mut Vec<Entity>) {
+        for item in items {
+            match item {
+                FragItem::Elem(e) => {
+                    if let Some(ent) = self.elems.get(*e).and_then(|e| e.entity) {
+                        out.push(ent);
+                    }
+                }
+                FragItem::Frag(f) => {
+                    if let Some(f) = self.frags.get(*f) {
+                        self.collect_items(&f.items, out);
+                    }
+                }
+            }
+        }
+    }
+}

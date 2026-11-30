@@ -1,0 +1,107 @@
+// Native interactive widgets. Each exposes its state as `$value`, which can be
+// used in its own body and children, and emits events back to the engine.
+
+var volume = 0.5;
+var player-name = "";
+
+style p {
+  color: white;
+  font-size: 18px;
+}
+
+style div +row {
+  align-items: center;
+  column-gap: 12px;
+}
+
+style slider {
+  width: 200px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #555;
+  thumb-color: #ddd;
+  thumb-size: 18px;
+}
+style slider +hover { thumb-color: white; }
+
+style text-input {
+  width: 240px;
+  padding: 6px;
+  border-thickness: 2px;
+  border-radius: 4px;
+  border-color: #666;
+  background-color: #222;
+  font-size: 18px;
+  placeholder-color: #777;
+}
+style text-input +focused { border-color: #49f; }
+
+style checkbox {
+  width: 22px;
+  height: 22px;
+  border-thickness: 2px;
+  border-radius: 4px;
+  border-color: #888;
+  justify-content: center;
+  align-items: center;
+}
+style checkbox +checked { background-color: #49f; border-color: #49f; }
+style checkbox +hover { border-color: white; }
+
+layout div {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  row-gap: 24px;
+
+  with div {
+    class row;
+
+    with p { text: "Volume"; }
+
+    with slider {
+      min: 0;
+      max: 1;
+      step: 0.05;
+      value: $volume;
+      emit { volume: $value } on changed;
+    }
+
+    with p { text: fixed($volume * 100, 0) + "%"; }
+  }
+
+  with div {
+    class row;
+
+    with p { text: "Name"; }
+
+    with text-input {
+      placeholder: "Type your name...";
+      max-length: 16;
+      emit { name: $value } on changed;
+      emit "submit" on submit;
+    }
+  }
+
+  with p {
+    text: if $player-name == "" then "Hello, stranger." else "Hello, " + $player-name + "!";
+  }
+
+  with div {
+    class row;
+
+    with checkbox {
+      class checked if $value;
+      emit { fullscreen: $value } on changed;
+
+      with p if $value {
+        font-size: 16px;
+        text: "x";
+      }
+    }
+
+    with p { text: "Fullscreen (pretend)"; }
+  }
+}

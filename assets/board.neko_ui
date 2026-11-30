@@ -1,133 +1,52 @@
-var cell-size = 20;
-var gap = 1;
+// A grid of toggleable cells. The engine owns the board state and sends it as
+// a list of rows; clicking a cell emits its coordinates back to the engine.
+//
+// Because `for` loops update their items in place, toggling one cell only
+// re-evaluates that cell's class condition, even on a 40x40 board.
 
-style div +box {
-    background-color: #cccccc;
-}
-style div +box +hovered {
-    background-color: #999999;
-}
-style div +box +pressed {
-    background-color: #666666;
-}
+var board = [];
+var cell-size = 16px;
+var gap = 1px;
 
-style div +box +active {
-    background-color: #181818ff;
+style button +cell {
+  padding: 0px;
+  border-radius: 0px;
+  background-color: #cccccc;
 }
-style div +box +active +hovered {
-    background-color: #464646ff;
-}
-style div +box +active +pressed {
-    background-color: #5c5c5cff;
-}
+style button +cell +hover { background-color: #999999; }
+style button +cell +down { background-color: #666666; }
+style button +cell +active { background-color: #181818; }
+style button +cell +active +hover { background-color: #464646; }
 
 def cell {
-    layout div {
-        class interactable;
-        class box;
-        width: $cell-size;
-        height: $cell-size;
+  input x = 0;
+  input y = 0;
+  input active = false;
 
-        output;
-    }
-}
-
-def row {
-    layout div {
-        flex-direction: row;
-        column-gap: $gap;
-
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-        with cell {}
-
-        output;
-    }
+  layout button {
+    class cell;
+    class active if $active;
+    width: $cell-size;
+    height: $cell-size;
+    emit [$x, $y] on click;
+  }
 }
 
 layout div {
-    width: 100%;
-    align-items: center;
-    justify-content: center;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  row-gap: $gap;
 
-    flex-direction: column;
-    row-gap: $gap;
+  with div for local row of $board {
+    column-gap: $gap;
 
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
-    with row {}
+    with cell for local c of $row {
+      x: $c.x;
+      y: $c.y;
+      active: $c.on;
+    }
+  }
 }

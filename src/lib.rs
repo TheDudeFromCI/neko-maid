@@ -1,62 +1,60 @@
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
-#![warn(clippy::missing_docs_in_private_items)]
 
+use bevy::input::keyboard::KeyboardInput;
 use bevy::prelude::*;
 
-use crate::asset::{NekoMaidAssetLoader, NekoMaidUI};
-use crate::marker::{MarkerAppExt, MarkerRegistry};
-use crate::render::systems::{self, removed_interactable};
-
 pub mod asset;
-pub mod components;
-pub mod marker;
-pub mod native;
-pub mod parse;
-pub mod render;
+pub mod compile;
+pub mod lang;
+pub(crate) mod render;
+pub(crate) mod runtime;
+pub mod tree;
+pub mod value;
 
-/// A Bevy UI plugin: NekoMaid
+pub use render::input::NekoFocus;
+
+/// Commonly used types.
+pub mod prelude {
+    pub use crate::NekoMaidPlugin;
+    pub use crate::asset::NekoMaidUI;
+    pub use crate::tree::{NekoElement, NekoEvent, NekoUITree};
+    pub use crate::value::Value;
+}
+
+/// The NekoMaid plugin.
 ///
-/// This plugin provides core functionality for the NekoMaid framework,
-/// including UI components and systems, assets, and high-level widgets.
+/// Loads `.neko_ui` assets and renders every [`tree::NekoUITree`].
 pub struct NekoMaidPlugin;
+
 impl Plugin for NekoMaidPlugin {
-    fn build(&self, app_: &mut App) {
-        app_.init_asset::<NekoMaidUI>()
-            .init_asset_loader::<NekoMaidAssetLoader>()
-            .init_resource::<MarkerRegistry>()
-            .add_marker::<Interaction>()
-            .add_observer(removed_interactable)
+    fn build(&self, app: &mut App) {
+        app.init_asset::<asset::NekoMaidUI>()
+            .init_asset_loader::<asset::NekoMaidAssetLoader>()
+            .add_message::<tree::NekoEvent>()
+            .add_message::<KeyboardInput>()
+            .init_resource::<NekoFocus>()
             .add_systems(
                 Update,
                 (
-                    (
-                        systems::spawn_tree,
-                        systems::handle_interactions,
-                        systems::handle_class_changes,
-                        systems::update_styles,
-                        systems::update_scope,
-                        systems::update_nodes,
-                    )
-                        .chain()
-                        .in_set(NekoMaidSystems::UpdateTree),
-                    systems::update_tree.in_set(NekoMaidSystems::AssetListener),
-                    systems::asset_failure.in_set(NekoMaidSystems::AssetListener),
-                ),
-            )
-            .configure_sets(
-                Update,
-                NekoMaidSystems::AssetListener.before(NekoMaidSystems::UpdateTree),
+                    render::asset_events,
+                    render::build_trees,
+                    render::input::interactions,
+                    render::input::slider_drag,
+                    render::input::text_input,
+                    render::update_trees,
+                    render::apply_props,
+                )
+                    .chain()
+                    .in_set(NekoMaidSystems),
             );
     }
 }
 
-/// System sets used by the NekoMaid plugin.
+/// The system set containing all NekoMaid systems.
+///
+/// Systems that set variables or emit events should run before this set to
+/// have their changes rendered in the same frame. Systems that read
+/// [`tree::NekoEvent`] messages should run after it.
 #[derive(Debug, SystemSet, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NekoMaidSystems {
-    /// System for spawning UI trees.
-    UpdateTree,
-
-    /// System for listening for asset changes.
-    AssetListener,
-}
+pub struct NekoMaidSystems;

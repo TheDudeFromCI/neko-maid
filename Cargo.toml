@@ -2,12 +2,11 @@
 name = "neko-maid"
 version = "0.1.0"
 edition = "2024"
-
-[workspace]
-members = ["neko_derive"]
+description = "A hot-reloadable, HTML/CSS-inspired UI templating language for Bevy."
+license = "MIT"
+repository = "https://github.com/TheDudeFromCI/neko-maid"
 
 [dependencies]
-neko_derive = { path="./neko_derive" }
 bevy = { version = "0.17", default-features = false, features = [
   "bevy_core_pipeline",
   "bevy_render",
@@ -17,8 +16,7 @@ bevy = { version = "0.17", default-features = false, features = [
   "bevy_asset",
   "bevy_log",
 ] }
-lazy_static = "1.5"
-regex = "1.12"
+smallvec = "1"
 thiserror = "2"
 
 [dev-dependencies]

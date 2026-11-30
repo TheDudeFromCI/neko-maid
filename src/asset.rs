@@ -1,22 +1,49 @@
-//! The NekoMaid style asset, and asset loader for NekoMaid ui files.
+//! The NekoMaid UI asset and its loader.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use bevy::asset::io::Reader;
 use bevy::asset::{AssetLoader, LoadContext, LoadDirectError};
 use bevy::prelude::*;
 
-use crate::native::NATIVE_WIDGETS;
-use crate::parse::module::Module;
-use crate::parse::{NekoMaidParseError, NekoMaidParser};
+use crate::compile::{Program, compile};
+use crate::lang::ast::{Item, Module};
+use crate::lang::{NekoError, parse};
 
-/// A NekoMaid UI asset.
-#[derive(Debug, Asset, TypePath, Deref)]
-pub struct NekoMaidUI(Module);
+/// A compiled NekoMaid UI file.
+#[derive(Debug, Asset, TypePath, Clone)]
+pub struct NekoMaidUI {
+    /// The parsed module, with imports merged in.
+    module: Arc<Module>,
+    /// The compiled program.
+    program: Arc<Program>,
+}
 
-/// The asset loader for NekoMaid ui files.
+impl NekoMaidUI {
+    /// Parses and compiles NekoMaid source code that has no imports.
+    ///
+    /// This is useful for tests and for UIs that are generated at runtime.
+    /// Files loaded through the asset server support `import` statements.
+    pub fn from_source(src: &str) -> Result<Self, NekoError> {
+        let module = parse(src)?;
+        let program = compile(&module)?;
+        Ok(Self {
+            module: Arc::new(module),
+            program: Arc::new(program),
+        })
+    }
+
+    /// Returns the compiled program.
+    pub fn program(&self) -> &Arc<Program> {
+        &self.program
+    }
+}
+
+/// The asset loader for `.neko_ui` files.
 #[derive(Debug, Default)]
 pub struct NekoMaidAssetLoader;
+
 impl AssetLoader for NekoMaidAssetLoader {
     type Asset = NekoMaidUI;
     type Settings = ();
@@ -29,43 +56,63 @@ impl AssetLoader for NekoMaidAssetLoader {
         load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let now = Instant::now();
+        let path = load_context.path().display().to_string();
 
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
+        let text = String::from_utf8(bytes)?;
 
-        let text_file = String::from_utf8(bytes)?;
-        let mut parser = NekoMaidParser::tokenize(&text_file)?;
+        let module = parse(&text).map_err(|error| NekoMaidAssetLoaderError::Syntax {
+            path: path.clone(),
+            error,
+        })?;
 
-        for native in NATIVE_WIDGETS.iter() {
-            parser.register_native_widget(native.clone());
-        }
-
-        for import in parser.predict_imports().clone() {
-            let path = load_context.asset_path();
-            let Ok(module_path) = path.resolve(&format!("../{}.neko_ui", import)) else {
+        // Resolve imports. Imported files contribute everything except their
+        // top level layouts, in place of the import statement.
+        let mut merged = Module::default();
+        for item in module.items {
+            let Item::Import(import, span) = item else {
+                merged.items.push(item);
                 continue;
             };
-
-            let asset = load_context
+            let file = if import.ends_with(".neko_ui") {
+                import.clone()
+            } else {
+                format!("{import}.neko_ui")
+            };
+            let asset_path = load_context
+                .asset_path()
+                .resolve_embed(&file)
+                .map_err(|e| NekoMaidAssetLoaderError::Syntax {
+                    path: path.clone(),
+                    error: NekoError::new(span, format!("invalid import path `{import}`: {e}")),
+                })?;
+            let loaded = load_context
                 .loader()
                 .immediate()
-                .load::<NekoMaidUI>(&module_path)
+                .load::<NekoMaidUI>(asset_path)
                 .await?;
-
-            let module = asset.get().0.clone();
-            parser.add_module(import.clone(), module);
+            for item in loaded.get().module.items.iter() {
+                if !matches!(item, Item::Layout(_)) {
+                    merged.items.push(item.clone());
+                }
+            }
         }
 
-        let module = parser.finish()?;
+        let program = compile(&merged).map_err(|error| NekoMaidAssetLoaderError::Syntax {
+            path: path.clone(),
+            error,
+        })?;
 
-        let elapsed = now.elapsed().as_millis();
         debug!(
-            "Loaded NekoMaid UI asset {} in {} ms.",
-            load_context.path().display(),
-            elapsed,
+            "Loaded NekoMaid UI {path} in {} ms.",
+            now.elapsed().as_millis()
         );
 
-        Ok(NekoMaidUI(module))
+        Ok(NekoMaidUI {
+            module: Arc::new(merged),
+            program: Arc::new(program),
+        })
     }
 
     fn extensions(&self) -> &[&str] {
@@ -73,22 +120,27 @@ impl AssetLoader for NekoMaidAssetLoader {
     }
 }
 
-/// Errors that can occur while loading a NekoMaid asset.
+/// Errors that can occur while loading a NekoMaid UI file.
 #[derive(Debug, thiserror::Error)]
 pub enum NekoMaidAssetLoaderError {
-    /// An I/O error occurred while loading the asset.
+    /// An I/O error occurred.
     #[error("I/O error: {0}")]
-    IO(#[from] std::io::Error),
+    Io(#[from] std::io::Error),
 
-    /// The asset contained invalid UTF-8.
-    #[error("Invalid UTF-8: {0}")]
+    /// The file is not valid UTF-8.
+    #[error("invalid UTF-8: {0}")]
     InvalidUtf8(#[from] std::string::FromUtf8Error),
 
-    /// An error occurred while parsing the asset.
-    #[error("Syntax error: {0}")]
-    FailedToParse(#[from] NekoMaidParseError),
+    /// The file contains a syntax or compile error.
+    #[error("{path}:{error}")]
+    Syntax {
+        /// The file.
+        path: String,
+        /// The error.
+        error: NekoError,
+    },
 
-    /// An error occurred while loading a dependency.
+    /// An imported file failed to load.
     #[error("{0}")]
-    FailedToLoadDependency(#[from] LoadDirectError),
+    Import(#[from] LoadDirectError),
 }

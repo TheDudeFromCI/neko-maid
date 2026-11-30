@@ -1,5 +1,199 @@
-//! This module implements the logic for spawning and updating UI trees.
+//! Bevy systems that build, update and render NekoMaid trees.
 
-pub mod spawn;
-pub mod systems;
-pub mod update;
+use std::time::Instant;
+
+use bevy::asset::AssetLoadFailedEvent;
+use bevy::prelude::*;
+
+pub(crate) mod apply;
+pub(crate) mod input;
+
+use apply::{ElemComponents, InputText, SliderThumb, apply, spawn_native};
+
+use crate::asset::NekoMaidUI;
+use crate::tree::{NekoElement, NekoEvent, NekoUITree};
+
+/// Marks trees for rebuilding when their asset changes.
+pub(crate) fn asset_events(
+    mut events: MessageReader<AssetEvent<NekoMaidUI>>,
+    mut failures: MessageReader<AssetLoadFailedEvent<NekoMaidUI>>,
+    mut trees: Query<&mut NekoUITree>,
+) {
+    for event in events.read() {
+        if let AssetEvent::Modified { id } | AssetEvent::LoadedWithDependencies { id } = event {
+            for mut tree in &mut trees {
+                if tree.asset().id() == *id {
+                    tree.rebuild();
+                }
+            }
+        }
+    }
+    for failure in failures.read() {
+        error!("NekoMaid: {}", failure.error);
+        for mut tree in &mut trees {
+            if tree.asset().id() == failure.id {
+                // An empty screen is a clear sign that something is wrong.
+                tree.clear();
+                tree.rebuild();
+            }
+        }
+    }
+}
+
+/// Builds trees whose asset is (re)loaded.
+pub(crate) fn build_trees(
+    assets: Res<Assets<NekoMaidUI>>,
+    mut trees: Query<(Entity, &mut NekoUITree, &mut Node)>,
+    mut commands: Commands,
+) {
+    for (entity, mut tree, mut node) in &mut trees {
+        if !tree.needs_build {
+            continue;
+        }
+        let Some(asset) = assets.get(tree.asset()) else {
+            if tree.runtime.is_some() {
+                tree.clear();
+                commands.entity(entity).despawn_related::<Children>();
+            }
+            continue;
+        };
+        let t = Instant::now();
+        commands.entity(entity).despawn_related::<Children>();
+        *node = Node {
+            width: Val::Percent(100.0),
+            height: Val::Percent(100.0),
+            ..default()
+        };
+        tree.build(asset.program().clone());
+        debug!(
+            "Built NekoMaid tree {entity} in {} ms.",
+            t.elapsed().as_millis()
+        );
+    }
+}
+
+/// Advances trees and synchronizes their entities.
+pub(crate) fn update_trees(
+    time: Res<Time>,
+    mut trees: Query<(Entity, &mut NekoUITree)>,
+    mut commands: Commands,
+    mut events: MessageWriter<NekoEvent>,
+) {
+    let dt = time.delta_secs();
+    for (tree_entity, mut tree) in &mut trees {
+        let Some(rt) = tree.runtime.as_mut() else {
+            continue;
+        };
+        rt.update(dt);
+
+        // Spawn new elements.
+        for id in std::mem::take(&mut rt.spawned) {
+            let Some(e) = rt.elems.get(id) else {
+                continue;
+            };
+            if e.entity.is_some() {
+                continue;
+            }
+            let (entity, internal) = spawn_native(
+                &mut commands,
+                e.native,
+                NekoElement {
+                    tree: tree_entity,
+                    id,
+                },
+            );
+            let e = &mut rt.elems[id];
+            e.entity = Some(entity);
+            e.internal = internal;
+        }
+
+        // Despawn removed elements.
+        for entity in std::mem::take(&mut rt.despawned) {
+            commands.entity(entity).try_despawn();
+        }
+
+        // Reorder children.
+        let mut parents = std::mem::take(&mut rt.children_dirty);
+        parents.sort_unstable();
+        parents.dedup();
+        let mut list = Vec::new();
+        for parent in parents {
+            list.clear();
+            let parent_entity = match parent {
+                None => tree_entity,
+                Some(p) => match rt.elems.get(p) {
+                    Some(e) => {
+                        let Some(ent) = e.entity else { continue };
+                        list.extend(e.internal);
+                        ent
+                    }
+                    None => continue,
+                },
+            };
+            rt.realized_children(parent, &mut list);
+            commands.entity(parent_entity).replace_children(&list);
+        }
+
+        // Outgoing events.
+        for ev in std::mem::take(&mut rt.outgoing) {
+            events.write(NekoEvent {
+                tree: tree_entity,
+                element: ev.entity,
+                value: ev.value,
+            });
+        }
+    }
+}
+
+/// Applies dirty properties to components.
+#[allow(clippy::type_complexity)]
+pub(crate) fn apply_props(
+    asset_server: Res<AssetServer>,
+    mut trees: Query<&mut NekoUITree>,
+    mut elems: Query<ElemComponents, With<NekoElement>>,
+    mut input_texts: Query<
+        (&mut Text, &mut TextFont, &mut TextColor),
+        (With<InputText>, Without<NekoElement>),
+    >,
+    mut thumbs: Query<
+        (&mut Node, &mut BackgroundColor, &mut BorderRadius),
+        (With<SliderThumb>, Without<NekoElement>),
+    >,
+) {
+    for mut tree in &mut trees {
+        let Some(rt) = tree.runtime.as_mut() else {
+            continue;
+        };
+        if rt.dirty_elems.is_empty() {
+            continue;
+        }
+        let dirty = rt.take_dirty();
+        let rt = &*rt;
+        for (id, props) in dirty {
+            let Some(e) = rt.elems.get(id) else {
+                continue;
+            };
+            let Some(entity) = e.entity else {
+                continue;
+            };
+            let Ok(mut c) = elems.get_mut(entity) else {
+                continue;
+            };
+            let mut input_text = e.internal.and_then(|i| input_texts.get_mut(i).ok());
+            let mut thumb = e.internal.and_then(|i| thumbs.get_mut(i).ok());
+            apply(
+                rt,
+                id,
+                &props,
+                &mut c,
+                &asset_server,
+                input_text
+                    .as_mut()
+                    .map(|(t, f, c)| (&mut **t, &mut **f, &mut **c)),
+                thumb
+                    .as_mut()
+                    .map(|(n, b, r)| (&mut **n, &mut **b, &mut **r)),
+            );
+        }
+    }
+}

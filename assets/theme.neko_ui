@@ -1,0 +1,72 @@
+// Shared styles and widgets, imported by the other examples with
+// `import "theme";`. Imports bring in everything except top level layouts.
+
+var text-color = #614a31;
+
+style p {
+  color: $text-color;
+  font-size: 18px;
+}
+
+style div +panel {
+  background-color: #D5A96E;
+  border-color: #5B4A31;
+  border-thickness: 4px;
+  border-radius: 12px;
+  padding: 8px;
+}
+
+style div +inner-panel {
+  background-color: #d9ad72;
+  border-color: #c1935b;
+  border-thickness: 4px;
+  border-radius: 12px;
+  padding: 8px;
+}
+
+style button {
+  background-color: #ab691f;
+  border-radius: 4px;
+  padding: 10px;
+  justify-content: center;
+}
+style button +hover { background-color: #945710; }
+style button +down { background-color: #8f7a65; }
+style button +disabled { background-color: #b0a090; }
+
+// A header with an underline.
+def h1 {
+  input text = "Header";
+
+  layout div {
+    flex-direction: column;
+    row-gap: 2px;
+
+    with p {
+      font-size: 32px;
+      text: $text;
+    }
+
+    with div {
+      height: 2px;
+      width: 100%;
+      background-color: $text-color;
+      border-radius: 4px;
+    }
+
+    output;
+  }
+}
+
+// A button with a text label. Unknown fields (like `emit`) are forwarded to
+// the button itself.
+def text-button {
+  input text = "Click Me";
+
+  layout button {
+    with p {
+      color: white;
+      text: $text;
+    }
+  }
+}
