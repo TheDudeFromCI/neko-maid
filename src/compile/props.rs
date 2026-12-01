@@ -296,3 +296,10 @@ pub(crate) fn canonical_name(name: &str) -> &str {
         .find(|(css, _)| *css == name)
         .map_or(name, |(_, neko)| neko)
 }
+
+/// Returns whether a property is a metadata property (`meta-*`). They are
+/// stored, animated and inherited like any other property, but never drawn.
+/// No built-in property will ever start with `meta-`.
+pub fn is_meta(name: &str) -> bool {
+    name.starts_with("meta-")
+}

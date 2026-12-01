@@ -1199,3 +1199,23 @@ layout div {
     // Not restarted, and the latest chain replaced the first one.
     assert_eq!(outgoing(&mut r), vec![Value::from("second")]);
 }
+
+#[test]
+fn meta_properties_count_text() {
+    let mut r = rt(r#"
+var hp = 100;
+animation count { time: 1s; keyframes { 0 { meta-hp: current; } 1 { meta-hp: target; } } }
+layout p {
+  text: $hp;
+  meta-hp: $hp target;
+  on target-changed(meta-hp) { play count continue; }
+  on property-changed(meta-hp) local v { text: round($v); }
+}
+"#);
+    assert_eq!(texts(&r), vec!["100"]);
+    set(&mut r, "hp", 60);
+    r.update(0.5);
+    assert_eq!(texts(&r), vec!["80"]);
+    r.update(0.5);
+    assert_eq!(texts(&r), vec!["60"]);
+}

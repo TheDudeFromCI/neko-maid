@@ -114,6 +114,8 @@ cargo run --example world_ui
 - Targets: `width: $hp * 100% target;` sets where a property should be, and
   animations move it there with the `current` and `target` keywords.
 - Several animations per element, on separate tracks.
+- Metadata properties (`meta-*`) that are never drawn but can be animated,
+  for example to make numbers count instead of jumping.
 - Common CSS property names, like `position`, `text-align` and
   `border-width`.
 - UI floating in the 3D world, such as name plates and health bars, with

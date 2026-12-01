@@ -449,3 +449,31 @@ fn world_ui_trail_holds_then_slides() {
     }
     assert!((trail_width(&mut app) - 75.0).abs() < 0.01);
 }
+
+#[test]
+fn world_ui_hp_text_counts() {
+    let src = std::fs::read_to_string("assets/world_ui.neko_ui").unwrap();
+    let mut app = stepped_app(0.1);
+    let tree = spawn(&mut app, &src);
+    for (k, v) in [("max-hp", 80.0), ("hp", 80.0)] {
+        set_var(&mut app, tree, k, v);
+    }
+    let hp_text = |app: &mut App| {
+        texts(app, tree)
+            .into_iter()
+            .find(|t| t.ends_with(" / 80"))
+            .expect("hp text")
+    };
+    assert_eq!(hp_text(&mut app), "80 / 80");
+
+    // The text counts down over 0.6s instead of jumping.
+    set_var(&mut app, tree, "hp", 60.0);
+    app.update();
+    let mid = hp_text(&mut app);
+    let n: f64 = mid.split(' ').next().unwrap().parse().unwrap();
+    assert!(n > 60.0 && n < 80.0, "{mid}");
+    for _ in 0..6 {
+        app.update();
+    }
+    assert_eq!(hp_text(&mut app), "60 / 80");
+}

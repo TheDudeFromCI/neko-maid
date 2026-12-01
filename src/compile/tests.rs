@@ -356,3 +356,12 @@ fn inherit_flags() {
     assert!(prog.inherit_props[props::COLOR.0 as usize]);
     assert!(!prog.inherit_props[props::WIDTH.0 as usize]);
 }
+
+#[test]
+fn meta_properties() {
+    assert!(props::is_meta("meta-anything"));
+    assert!(!props::is_meta("metal"));
+    let prog = compile(&parse("layout div { meta-x: 1; }").unwrap()).unwrap();
+    let (id, _) = &prog.nodes[0].elem.fields[0];
+    assert_eq!(&*prog.props[id.0 as usize], "meta-x");
+}

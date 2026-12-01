@@ -848,6 +848,39 @@ stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 (sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
 `placeholder`, `placeholder-color`, `max-length` (text inputs).
 
+### Metadata properties
+
+Properties whose names start with `meta-` are never drawn, and no built-in
+property will ever use the prefix. Otherwise they work like any other
+property: they can be set on elements, in styles and in `on` blocks, marked
+`inherit` or `target`, animated and interpolated, and watched with
+`property-changed` and `target-changed`.
+
+They are useful for animating values that cannot be animated directly. Text,
+for example, cannot be interpolated, but a number can:
+
+```nekomaid
+animation count {
+  time: 0.5s;
+  ease: ease-out;
+  keyframes {
+    0 { meta-hp: current; }
+    1 { meta-hp: target; }
+  }
+}
+
+layout p {
+  text: $hp;                        // until the first change
+  meta-hp: $hp target;
+  on target-changed(meta-hp) { play count continue; }
+  on property-changed(meta-hp) local shown { text: round($shown) + " HP"; }
+}
+```
+
+Metadata properties can be read in keyframes (`current.meta-hp`,
+`target.meta-hp`) and through the `local` of `property-changed` and
+`target-changed`, but not in other expressions.
+
 ## Functions
 
 | Function | Description |

@@ -1153,7 +1153,9 @@ impl Compiler {
                         inputs.retain(|(i, _)| *i as usize != idx);
                         inputs.push((idx as u16, e));
                     } else {
-                        if matches!(kind, ElemKind::Native(_)) && id.0 as usize >= KNOWN_PROPS.len()
+                        if matches!(kind, ElemKind::Native(_))
+                            && id.0 as usize >= KNOWN_PROPS.len()
+                            && !props::is_meta(&p.name.name)
                         {
                             warn!(
                                 "{}: unknown property `{}` on `{}`",

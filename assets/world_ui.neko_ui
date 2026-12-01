@@ -157,6 +157,19 @@ animation trail {
   }
 }
 
+// Counts the number on a bar toward its amount instead of jumping to it.
+// `meta-amount` is a metadata property: it is never drawn, but it can be
+// animated, and `property-changed` turns it into text.
+animation count {
+  time: 0.6s;
+  ease: ease-out;
+
+  keyframes {
+    0 { meta-amount: current; }
+    1 { meta-amount: target; }
+  }
+}
+
 // The damage numbers.
 animation damage-hidden {
   keyframes {
@@ -206,14 +219,25 @@ def gem {
   }
 }
 
-// A bar with a label, a trailing "damage taken" bar and a sweeping sheen.
+style p +bar-text {
+  position-type: absolute;
+  width: 100%;
+  justify: center;
+  font-size: 20px;
+}
+
+// A bar with a label, a trailing "damage taken" bar, a sweeping sheen, and
+// an `amount / max` text that can count instead of jumping.
 def bar {
   input label = "HP";
-  input value = 1;
+  input amount = 1;
+  input max = 1;
+  input counting = false;
   input trailing = true;
   input color = #c03030;
   input trail-color = #f0c050;
-  input text = "";
+
+  local value = $amount / $max;
 
   layout div {
     width: 100%;
@@ -271,12 +295,20 @@ def bar {
         }
       }
 
-      with p {
-        position-type: absolute;
-        width: 100%;
-        justify: center;
-        font-size: 20px;
-        text: $text;
+      with p if $counting {
+        class bar-text;
+        text: round($amount) + " / " + $max;
+
+        meta-amount: $amount target;
+        on target-changed(meta-amount) { play count continue; }
+        on property-changed(meta-amount) local shown {
+          text: round($shown) + " / " + $max;
+        }
+      }
+
+      with p if not $counting {
+        class bar-text;
+        text: round($amount) + " / " + $max;
       }
     }
   }
@@ -323,17 +355,18 @@ layout div {
 
       with bar {
         label: "HP";
-        value: $hp / $max-hp;
+        amount: $hp;
+        max: $max-hp;
+        counting: true;
         color: if $hp / $max-hp < 0.3 then #e04020 else #c02838;
-        text: round($hp) + " / " + $max-hp;
       }
 
       with bar {
         label: "MP";
-        value: $mp / $max-mp;
+        amount: $mp;
+        max: $max-mp;
         trailing: false;
         color: #3070d8;
-        text: round($mp) + " / " + $max-mp;
       }
 
       // Damage numbers, drawn over the top right corner.
