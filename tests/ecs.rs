@@ -302,3 +302,45 @@ fn engine_cannot_set_top_level_locals() {
     let t = app.world().get::<NekoUITree>(tree).unwrap();
     assert_eq!(t.get_var("double"), Some(&Value::Number(8.0)));
 }
+
+#[test]
+fn world_tree_inserts_tree_and_follows_target() {
+    let mut app = app();
+    let asset =
+        NekoMaidUI::from_source("var name = \"x\"; layout p { text: $name; }").expect("compile");
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .add(asset);
+    let target = app.world_mut().spawn(Transform::default()).id();
+    let tree = app
+        .world_mut()
+        .spawn(
+            Neko3dUITree::new(handle)
+                .following(target)
+                .with_var("name", "Goblin"),
+        )
+        .id();
+    app.update();
+    app.update();
+
+    // The UI runs like a screen space tree.
+    assert!(app.world().get::<NekoUITree>(tree).unwrap().is_loaded());
+    assert_eq!(texts(&mut app, tree), vec!["Goblin".to_string()]);
+
+    // The root is sized to its content instead of filling the screen.
+    let node = app.world().get::<Node>(tree).unwrap();
+    assert_eq!(node.position_type, PositionType::Absolute);
+    assert_eq!(node.width, Val::Auto);
+
+    // Without a camera, there is nowhere to draw it.
+    assert_eq!(
+        app.world().get::<Visibility>(tree),
+        Some(&Visibility::Hidden)
+    );
+
+    // The tree goes away with its target.
+    app.world_mut().despawn(target);
+    app.update();
+    assert!(app.world().get_entity(tree).is_err());
+}

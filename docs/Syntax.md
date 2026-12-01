@@ -690,6 +690,40 @@ fn read_events(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoU
 `Value::list`, `Value::dict`, `Value::px` and `Value::percent` build the rest.
 `NekoUITree::push_var` appends to a list variable, firing `on push` triggers.
 
+### UI in the 3D world
+
+`Neko3dUITree` draws a UI file in the 3D world, such as a health bar above an
+entity's head. The UI file is written exactly like any other.
+
+```rust
+fn setup(asset_server: Res<AssetServer>, mut commands: Commands) {
+    let goblin = commands.spawn((Mesh3d(/* ... */), Transform::default())).id();
+    commands.spawn(
+        Neko3dUITree::new(asset_server.load("hp_bar.neko_ui"))
+            .following(goblin)              // or `.at(position)`
+            .with_offset(Vec3::Y * 1.5)     // world space offset from the anchor
+            .with_units_per_pixel(0.01)     // a 200px wide UI is 2 world units wide
+            .with_scale_limits(0.5, 2.0)    // optional
+            .with_var("name", "Goblin"),
+    );
+}
+```
+
+The UI is a billboard: it always faces the camera, and is moved and scaled
+each frame to match its anchor's position, distance and the camera's field of
+view. By default the bottom center of the UI sits on the anchor; change it
+with `with_pivot`. The UI is drawn above the 3D scene and below screen space
+UI, with closer trees above farther ones, and is hidden while its anchor is
+behind the camera. A tree following an entity is despawned with it.
+
+Spawning a `Neko3dUITree` also adds a `NekoUITree` to the same entity, so
+variables and events work as usual through `Query<&mut NekoUITree>`. The UI is
+projected with the active `Camera3d` with the highest order unless one is set
+with `with_camera`.
+
+Bevy's `overflow` clipping does not take the 3D UI's scale into account, so
+avoid relying on clipping inside a 3D tree. See the `world_ui` example.
+
 ### Performance
 
 NekoMaid compiles each file into a dependency graph. Variable references are

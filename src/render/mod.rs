@@ -12,6 +12,7 @@ use apply::{ElemComponents, InputText, SliderThumb, apply, spawn_native};
 
 use crate::asset::NekoMaidUI;
 use crate::tree::{NekoElement, NekoEvent, NekoUITree};
+use crate::world::Neko3dUITree;
 
 /// Marks trees for rebuilding when their asset changes.
 pub(crate) fn asset_events(
@@ -43,10 +44,10 @@ pub(crate) fn asset_events(
 /// Builds trees whose asset is (re)loaded.
 pub(crate) fn build_trees(
     assets: Res<Assets<NekoMaidUI>>,
-    mut trees: Query<(Entity, &mut NekoUITree, &mut Node)>,
+    mut trees: Query<(Entity, &mut NekoUITree, &mut Node, Has<Neko3dUITree>)>,
     mut commands: Commands,
 ) {
-    for (entity, mut tree, mut node) in &mut trees {
+    for (entity, mut tree, mut node, is_3d) in &mut trees {
         if !tree.needs_build {
             continue;
         }
@@ -59,10 +60,22 @@ pub(crate) fn build_trees(
         };
         let t = Instant::now();
         commands.entity(entity).despawn_related::<Children>();
-        *node = Node {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
+        *node = if is_3d {
+            // Sized to its content and placed by `world::position_trees`.
+            Node {
+                position_type: PositionType::Absolute,
+                left: node.left,
+                top: node.top,
+                flex_direction: FlexDirection::Column,
+                align_items: AlignItems::Center,
+                ..default()
+            }
+        } else {
+            Node {
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            }
         };
         tree.build(asset.program().clone());
         debug!(

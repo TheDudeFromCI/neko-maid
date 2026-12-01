@@ -11,6 +11,7 @@ pub(crate) mod render;
 pub(crate) mod runtime;
 pub mod tree;
 pub mod value;
+pub mod world;
 
 pub use render::input::NekoFocus;
 
@@ -20,11 +21,13 @@ pub mod prelude {
     pub use crate::asset::NekoMaidUI;
     pub use crate::tree::{NekoElement, NekoEvent, NekoUITree};
     pub use crate::value::Value;
+    pub use crate::world::{Neko3dAnchor, Neko3dUITree};
 }
 
 /// The NekoMaid plugin.
 ///
-/// Loads `.neko_ui` assets and renders every [`tree::NekoUITree`].
+/// Loads `.neko_ui` assets and renders every [`tree::NekoUITree`] and
+/// [`world::Neko3dUITree`].
 pub struct NekoMaidPlugin;
 
 impl Plugin for NekoMaidPlugin {
@@ -47,6 +50,12 @@ impl Plugin for NekoMaidPlugin {
                 )
                     .chain()
                     .in_set(NekoMaidSystems),
+            )
+            .add_systems(
+                PostUpdate,
+                world::position_trees
+                    .after(bevy::camera::CameraUpdateSystems)
+                    .before(bevy::ui::UiSystems::Layout),
             );
     }
 }

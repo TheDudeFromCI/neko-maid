@@ -1,0 +1,361 @@
+// An RPG style name plate floating above a shape in the 3D world. Used by the
+// `world_ui` example: hover a shape to show its plate, click it to hit it.
+
+var name = "Unknown";
+var title = "";
+var level = 1;
+var hp = 100;
+var hp-trail = 100;
+var max-hp = 100;
+var mp = 50;
+var max-mp = 50;
+var shown = false;
+
+local gold = #e8c66a;
+local dark-gold = #7a5a22;
+
+style p {
+  color: #f0e6d0;
+  font-size: 14px;
+}
+
+style div +plate {
+  flex-direction: column;
+  align-items: center;
+  row-gap: 4px;
+  min-width: 220px;
+  padding: 8px;
+  padding-left: 12px;
+  padding-right: 12px;
+  background-color: #17110ce8;
+  border-thickness: 2px;
+  border-color: $dark-gold;
+  border-radius: 6px;
+}
+
+// Pops the whole plate in and out.
+animation hidden {
+  keyframes {
+    0 { scale: 0; visibility: hidden; }
+  }
+}
+
+animation pop-in {
+  time: 0.35s;
+  ease: ease-out;
+
+  keyframes {
+    0 { scale: 0; translate-y: 40px; visibility: inherited; }
+    0.7 { scale: 1.08; translate-y: -4px; }
+    1 { scale: 1; translate-y: 0px; }
+  }
+}
+
+animation pop-out {
+  time: 0.18s;
+  ease: ease-in;
+
+  keyframes {
+    0 { scale: 1; translate-y: 0px; }
+    1 { scale: 0; translate-y: 40px; visibility: hidden; }
+  }
+}
+
+// Gently floats up and down.
+animation bob {
+  time: 2.4s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { translate-y: 0px; }
+    0.5 { translate-y: -6px; }
+    1 { translate-y: 0px; }
+  }
+}
+
+// The glowing gold frame.
+animation glow {
+  time: 1.6s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { border-color: #7a5a22; }
+    0.5 { border-color: #f5d77a; }
+    1 { border-color: #7a5a22; }
+  }
+}
+
+animation shake {
+  time: 0.3s;
+  ease: linear;
+
+  keyframes {
+    0 { translate-x: 0px; border-color: #ff5040; }
+    1 { translate-x: -6px; }
+    2 { translate-x: 6px; }
+    3 { translate-x: -4px; }
+    4 { translate-x: 3px; }
+    5 { translate-x: 0px; border-color: #7a5a22; }
+  }
+}
+
+// The spinning gems around the name.
+animation spin-gem {
+  time: 3s;
+  loop: true;
+  ease: linear;
+
+  keyframes {
+    0 { rotation: 45; }
+    1 { rotation: 405; }
+  }
+}
+
+animation twinkle {
+  time: 1.2s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { background-color: #e8c66a; }
+    0.5 { background-color: #fff6d0; }
+    1 { background-color: #e8c66a; }
+  }
+}
+
+// The light sweeping across the bars. Moved with `left` rather than clipped
+// by the bar, as Bevy's clipping does not take the 3D UI's scale into account.
+animation sheen {
+  time: 2.2s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0% { left: 0%; opacity: 0; }
+    10% { opacity: 1; }
+    50% { opacity: 1; }
+    60% { left: 88%; opacity: 0; }
+    100% { left: 88%; opacity: 0; }
+  }
+}
+
+// The damage numbers.
+animation damage-hidden {
+  keyframes {
+    0 { opacity: 0; }
+  }
+}
+
+animation float-up {
+  time: 0.9s;
+  ease: ease-out;
+
+  keyframes {
+    0 { opacity: 1; scale: 1.6; translate-y: 0px; }
+    0.2 { scale: 1; }
+    0.6 { opacity: 1; }
+    1 { opacity: 0; scale: 1; translate-y: -36px; }
+  }
+}
+
+// The little arrow under the plate.
+animation point {
+  time: 0.8s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { translate-y: 0px; }
+    0.5 { translate-y: 3px; }
+    1 { translate-y: 0px; }
+  }
+}
+
+def gem {
+  layout div {
+    width: 8px;
+    height: 8px;
+    background-color: $gold;
+
+    on load { play spin-gem; }
+
+    with div {
+      width: 4px;
+      height: 4px;
+      margin: auto;
+      background-color: #17110c;
+    }
+  }
+}
+
+// A bar with a label, a trailing "damage taken" bar and a sweeping sheen.
+def bar {
+  input label = "HP";
+  input value = 1;
+  input trail = 1;
+  input color = #c03030;
+  input trail-color = #f0c050;
+  input text = "";
+
+  layout div {
+    width: 100%;
+    align-items: center;
+    column-gap: 6px;
+
+    with p {
+      width: 22px;
+      font-size: 11px;
+      color: $gold;
+      text: $label;
+    }
+
+    with div {
+      flex-grow: 1;
+      height: 12px;
+      background-color: #0b0806;
+      border-thickness: 1px;
+      border-color: #4a3818;
+      border-radius: 3px;
+
+      with div {
+        position-type: absolute;
+        height: 100%;
+        width: percent(clamp($trail, 0, 1) * 100);
+        background-color: $trail-color;
+      }
+
+      with div {
+        position-type: absolute;
+        height: 100%;
+        width: percent(clamp($value, 0, 1) * 100);
+        background-color: $color;
+        border-radius: 2px;
+
+        // The top half is lighter, for a glassy look.
+        with div {
+          width: 100%;
+          height: 45%;
+          background-color: #ffffff28;
+        }
+
+        with div {
+          position-type: absolute;
+          top: 0px;
+          width: 12%;
+          height: 100%;
+          background-color: #ffffff55;
+
+          on load { play sheen; }
+        }
+      }
+
+      with p {
+        position-type: absolute;
+        width: 100%;
+        justify: center;
+        font-size: 10px;
+        text: $text;
+      }
+    }
+  }
+}
+
+layout div {
+  flex-direction: column;
+  align-items: center;
+
+  on load { play hidden; }
+  on change($shown) if $shown { play pop-in; }
+  on change($shown) if not $shown { play pop-out; }
+
+  with div {
+    flex-direction: column;
+    align-items: center;
+
+    on load { play bob; }
+
+    with div {
+      class plate;
+
+      on load { play glow; }
+      on event { play shake then play glow; }
+
+      with div {
+        align-items: center;
+        column-gap: 8px;
+
+        with gem;
+        with p {
+          font-size: 18px;
+          color: $gold;
+          text: $name;
+        }
+        with gem;
+      }
+
+      with p {
+        font-size: 11px;
+        color: #b8a888;
+        text: "Lv. " + $level + "  ~  " + $title;
+      }
+
+      with bar {
+        label: "HP";
+        value: $hp / $max-hp;
+        trail: $hp-trail / $max-hp;
+        color: if $hp / $max-hp < 0.3 then #e04020 else #c02838;
+        text: round($hp) + " / " + $max-hp;
+      }
+
+      with bar {
+        label: "MP";
+        value: $mp / $max-mp;
+        trail: $mp / $max-mp;
+        color: #3070d8;
+        text: round($mp) + " / " + $max-mp;
+      }
+
+      // Damage numbers, drawn over the top right corner.
+      with p {
+        position-type: absolute;
+        top: -14px;
+        right: 4px;
+        font-size: 20px;
+        color: #ff6040;
+        text: "";
+
+        on load { play damage-hidden; }
+        on event local damage {
+          text: "-" + $damage;
+          play float-up;
+        }
+      }
+    }
+
+    // The arrow pointing at the shape.
+    with div {
+      width: 12px;
+      height: 12px;
+      margin-top: -7px;
+      rotation: 45;
+      background-color: #17110c;
+      border-thickness: 2px;
+      border-color: $gold;
+      border-thickness-top: 0px;
+      border-thickness-left: 0px;
+
+      on load { play point; }
+    }
+
+    with div {
+      width: 6px;
+      height: 6px;
+      margin-top: 4px;
+      border-radius: 3px;
+
+      on load { play twinkle; }
+    }
+  }
+}

@@ -91,6 +91,7 @@ cargo run --example inputs
 cargo run --example board
 cargo run --example slots
 cargo run --example stress
+cargo run --example world_ui
 ```
 
 ### Features
@@ -107,6 +108,8 @@ cargo run --example stress
   event` reacts to events from the engine or the UI.
 - Keyframe animations started by triggers (`load`, `event`, `changed`,
   `push`, `class-added`, `class-removed`).
+- UI floating in the 3D world, such as name plates and health bars, with
+  `Neko3dUITree`.
 - Hot reloading, including imported files. Variables set by the engine are
   kept across reloads.
 - Fast updates: files are compiled into a dependency graph, so changing a
