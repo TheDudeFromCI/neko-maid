@@ -240,6 +240,8 @@ pub(crate) struct PlayTpl {
     pub speed: Option<ExprSrc>,
     /// The number of cycles to play.
     pub loops: Option<ExprSrc>,
+    /// A play statement started at the same time.
+    pub and: Option<Box<PlayTpl>>,
     /// What to do afterwards.
     pub then: Option<Box<ThenTpl>>,
 }
@@ -1436,12 +1438,17 @@ impl Compiler {
                 format!("`loop` expects a number of loops of 0 or more, found {v}"),
             ));
         }
+        let and = match &p.and {
+            Some(a) => Some(Box::new(self.play(a)?)),
+            None => None,
+        };
         let then = self.then(p.then.as_deref())?;
         Ok(PlayTpl {
             anim,
             duration,
             speed,
             loops,
+            and,
             then,
         })
     }

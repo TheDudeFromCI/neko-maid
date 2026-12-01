@@ -982,3 +982,53 @@ layout div {
     assert_eq!(get(&r, e, "rotation"), Value::Null);
     assert!(r.elems[e].tracks.is_empty());
 }
+
+#[test]
+fn replaying_moves_to_the_latest_track() {
+    let mut r = rt(r#"
+animation a { time: 10s; keyframes { 0 { width: 1px; } 1 { width: 1px; } } }
+animation b { time: 5s; keyframes { 0 { width: 2px; } 1 { width: 2px; } } }
+layout div {
+  on event local e if $e == "a" { play a; }
+  on event local e if $e == "b" { play b; }
+}
+"#);
+    let e = elems(&r)[0];
+    r.emit(Value::from("a"));
+    r.emit(Value::from("b"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(2.0));
+    r.update(3.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(2.0));
+    r.emit(Value::from("a"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(1.0));
+    // `b` still runs underneath until it ends, then is dropped.
+    r.update(3.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(1.0));
+    assert_eq!(r.elems[e].tracks.len(), 1);
+}
+
+#[test]
+fn and_starts_animations_together() {
+    let mut r = rt(r#"
+animation pulse { time: 2s; keyframes { 0 { scale: 2; } 1 { scale: 2; } } }
+animation glow { time: 1s; keyframes { 0 { color: red; } 1 { color: red; } } }
+animation fade-out { time: 1s; keyframes { 0 { opacity: 0.5; } 1 { opacity: 0.5; } } }
+layout div {
+  on load { play pulse and play glow then play fade-out then emit "done"; }
+}
+"#);
+    let e = elems(&r)[0];
+    assert_eq!(get(&r, e, "scale"), Value::Number(2.0));
+    assert_eq!(get(&r, e, "color"), Value::from("red"));
+    assert_eq!(get(&r, e, "opacity"), Value::Null);
+    // `then` waits for `glow`, the last animation of the group, not `pulse`.
+    r.update(1.0);
+    assert_eq!(get(&r, e, "opacity"), Value::Number(0.5));
+    assert_eq!(get(&r, e, "scale"), Value::Number(2.0));
+    // `fade-out` replaced `glow`'s track; `pulse` keeps going.
+    assert_eq!(get(&r, e, "color"), Value::Null);
+    r.update(1.0);
+    assert_eq!(outgoing(&mut r), vec![Value::from("done")]);
+}

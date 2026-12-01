@@ -375,3 +375,25 @@ fn then_needs_play_or_emit() {
     let err = parse("layout div { on load { play none then wiggle; } }").unwrap_err();
     assert!(err.message.contains("`play` or `emit`"), "{}", err.message);
 }
+
+#[test]
+fn and_groups() {
+    let m = parse("layout div { on load { play a and play b then play c and play d; } }").unwrap();
+    let Item::Layout(l) = &m.items[0] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &l.body[0] else {
+        panic!()
+    };
+    let Action::Play(a) = &t.actions[0] else {
+        panic!()
+    };
+    // `then` belongs to the last animation of the group.
+    assert!(a.then.is_none());
+    let b = a.and.as_deref().unwrap();
+    assert_eq!(b.animation.name, "b");
+    let c = then_play(b);
+    assert_eq!(c.animation.name, "c");
+    assert_eq!(c.and.as_deref().unwrap().animation.name, "d");
+    assert!(parse("layout div { on load { play a and emit 1; } }").is_err());
+}

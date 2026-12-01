@@ -303,6 +303,8 @@ pub(crate) enum KfVal {
 pub(crate) enum ChainStep {
     /// Play an animation.
     Play(PlayStep),
+    /// Play an animation together with the previous one. (`and play`)
+    And(PlayStep),
     /// Emit an event.
     Emit {
         /// The value.

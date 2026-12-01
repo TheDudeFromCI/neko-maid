@@ -191,18 +191,25 @@ impl Runtime {
         arg: Option<(u32, &Value)>,
     ) {
         let mut queue = VecDeque::new();
-        let mut cur = Some(play);
+        // The next play statement, and whether it joins the previous one.
+        let mut cur = Some((play, false));
         let mut then: Option<&ThenTpl> = None;
         loop {
-            if let Some(p) = cur.take() {
+            if let Some((p, joined)) = cur.take() {
                 let step = self.play_step(p, frame, arg);
-                queue.push_back(ChainStep::Play(step));
-                then = p.then.as_deref();
+                queue.push_back(match joined {
+                    false => ChainStep::Play(step),
+                    true => ChainStep::And(step),
+                });
+                match &p.and {
+                    Some(a) => cur = Some((a, true)),
+                    None => then = p.then.as_deref(),
+                }
                 continue;
             }
             match then.take() {
                 None => break,
-                Some(ThenTpl::Play(p)) => cur = Some(p),
+                Some(ThenTpl::Play(p)) => cur = Some((p, false)),
                 Some(ThenTpl::Emit(value, cond, next)) => {
                     queue.push_back(ChainStep::Emit {
                         value: value.clone(),
@@ -215,7 +222,27 @@ impl Runtime {
             }
         }
         if let Some((step, rest)) = self.next_play(elem, queue) {
-            self.begin_track(elem, step, rest);
+            self.start_group(elem, step, rest);
+        }
+    }
+
+    /// Starts an animation and the ones joined to it with `and`, each on its
+    /// own track. The rest of the chain continues when the last one ends.
+    fn start_group(&mut self, elem: Id, first: PlayStep, mut rest: VecDeque<ChainStep>) {
+        let mut group: SmallVec<[PlayStep; 2]> = SmallVec::new();
+        group.push(first);
+        while let Some(ChainStep::And(_)) = rest.front() {
+            if let Some(ChainStep::And(s)) = rest.pop_front() {
+                group.push(s);
+            }
+        }
+        let last = group.len() - 1;
+        for (i, step) in group.into_iter().enumerate() {
+            let queue = match i == last {
+                true => std::mem::take(&mut rest),
+                false => VecDeque::new(),
+            };
+            self.begin_track(elem, step, queue);
         }
     }
 
@@ -271,7 +298,7 @@ impl Runtime {
     ) -> Option<(PlayStep, VecDeque<ChainStep>)> {
         while let Some(step) = queue.pop_front() {
             match step {
-                ChainStep::Play(p) => return Some((p, queue)),
+                ChainStep::Play(p) | ChainStep::And(p) => return Some((p, queue)),
                 ChainStep::Emit {
                     value,
                     cond,
@@ -308,7 +335,7 @@ impl Runtime {
             if limit.is_none() {
                 self.update_anim_values(elem);
                 if let Some((next, rest)) = self.next_play(elem, queue) {
-                    self.begin_track(elem, next, rest);
+                    self.start_group(elem, next, rest);
                 }
                 return;
             }
@@ -475,7 +502,7 @@ impl Runtime {
             let (anim, queue) = (t.anim, t.queue.clone());
             self.elems[elem].tracks.remove(i);
             if let Some((next, rest)) = self.next_play(elem, queue) {
-                self.begin_track(elem, next, rest);
+                self.start_group(elem, next, rest);
             }
             if let Some(anim) = anim {
                 self.fire_anim_end(elem, anim);
@@ -506,7 +533,7 @@ impl Runtime {
                 if let Some(i) = self.track_index(elem, id) {
                     self.elems[elem].tracks.remove(i);
                 }
-                self.begin_track(elem, next, rest);
+                self.start_group(elem, next, rest);
             }
             self.fire_anim_end(elem, anim);
         }

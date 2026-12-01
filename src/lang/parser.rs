@@ -397,12 +397,19 @@ impl Parser {
                 break;
             }
         }
-        let then = self.then()?;
+        // `then` waits for the last animation of an `and` group.
+        let (and, then) = if self.eat_word("and") {
+            self.expect_word("play")?;
+            (Some(Box::new(self.play()?)), None)
+        } else {
+            (None, self.then()?)
+        };
         Ok(PlayStmt {
             animation,
             duration,
             speed,
             loops,
+            and,
             then,
         })
     }

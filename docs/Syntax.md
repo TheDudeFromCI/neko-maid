@@ -533,7 +533,7 @@ layout p {
 ```nekomaid
 on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
-  play <animation> [for <time>] [at <speed>] [loop <count>] [then play ... | then emit ...];
+  play <animation> [for <time>] [at <speed>] [loop <count>] [and play ...] [then play ... | then emit ...];
   emit <value> [if <condition>];
 }
 ```
@@ -607,12 +607,20 @@ Animated values override every other source of a property.
 Each `play` starts the animation on a new track, so an element can run
 several animations at once. When two tracks animate the same property, the
 most recent `play` wins. Playing an animation that is already running
-restarts it, and `play none` stops every track and restores the element's
+restarts it on a new track, so it wins over everything playing before it.
+`play none` stops every track and restores the element's
 normal property values. A finished animation holds its last frame until
 another `play` covers it or `play none` stops it.
 
 ```nekomaid
 on load { play spin; play pulse; }   // both run
+```
+
+`and` starts several animations at once, and a `then` after them waits for
+the last one:
+
+```nekomaid
+play pulse and play glow then play fade-out;   // fade-out starts when glow ends
 ```
 
 The options of `play` can be given in any order:

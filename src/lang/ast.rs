@@ -161,6 +161,9 @@ pub struct PlayStmt {
     pub speed: Option<Expr>,
     /// The number of cycles to play. (`loop 2`)
     pub loops: Option<Expr>,
+    /// A play statement started at the same time. (`and play ...`) When
+    /// present, `then` belongs to it instead.
+    pub and: Option<Box<PlayStmt>>,
     /// What to do afterwards.
     pub then: Option<Box<Then>>,
 }
