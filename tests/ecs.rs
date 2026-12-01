@@ -1,0 +1,304 @@
+//! Headless tests that run NekoMaid inside a Bevy app.
+
+use bevy::asset::AssetPlugin;
+use bevy::ecs::message::Messages;
+use bevy::prelude::*;
+use neko_maid::prelude::*;
+
+fn app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), NekoMaidPlugin));
+    app
+}
+
+fn spawn(app: &mut App, src: &str) -> Entity {
+    let asset = NekoMaidUI::from_source(src).expect("compile");
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .add(asset);
+    let tree = app.world_mut().spawn(NekoUITree::new(handle)).id();
+    app.update();
+    tree
+}
+
+/// Collects the texts of all `Text` entities below `root`, depth first.
+fn texts(app: &mut App, root: Entity) -> Vec<String> {
+    fn walk(world: &World, e: Entity, out: &mut Vec<String>) {
+        if let Some(t) = world.get::<Text>(e) {
+            out.push(t.0.clone());
+        }
+        if let Some(children) = world.get::<Children>(e) {
+            for c in children.iter() {
+                walk(world, c, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(app.world(), root, &mut out);
+    out
+}
+
+fn find_text(app: &mut App, text: &str) -> Entity {
+    let mut q = app.world_mut().query::<(Entity, &Text)>();
+    q.iter(app.world())
+        .find(|(_, t)| t.0 == text)
+        .map(|(e, _)| e)
+        .expect("text entity")
+}
+
+fn set_var(app: &mut App, tree: Entity, name: &str, v: impl Into<Value>) {
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var(name, v);
+    app.update();
+}
+
+#[test]
+fn renders_and_updates_text() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+var name = "World";
+var scale = 1;
+layout div {
+  background-color: red;
+  width: 100px;
+  height: 75%;
+  with p {
+    local fs = 12px * $scale;
+    font-size: $fs;
+    text: "Hello, " + $name + "!";
+  }
+}
+"#,
+    );
+    assert_eq!(texts(&mut app, tree), vec!["Hello, World!"]);
+
+    let p = find_text(&mut app, "Hello, World!");
+    let div = app.world().get::<ChildOf>(p).unwrap().parent();
+    let node = app.world().get::<Node>(div).unwrap();
+    assert_eq!(node.width, Val::Px(100.0));
+    assert_eq!(node.height, Val::Percent(75.0));
+    assert_eq!(
+        app.world().get::<BackgroundColor>(div).unwrap().0,
+        Color::from(bevy::color::palettes::css::RED)
+    );
+    assert_eq!(app.world().get::<TextFont>(p).unwrap().font_size, 12.0);
+
+    set_var(&mut app, tree, "name", "Neko");
+    set_var(&mut app, tree, "scale", 2);
+    assert_eq!(texts(&mut app, tree), vec!["Hello, Neko!"]);
+    assert_eq!(app.world().get::<TextFont>(p).unwrap().font_size, 24.0);
+}
+
+#[test]
+fn loops_keep_order() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+var items = ["b"];
+var show-header = false;
+layout div {
+  with p if $show-header { text: "header"; }
+  with p for local i of $items { text: $i; }
+  with p { text: "footer"; }
+}
+"#,
+    );
+    assert_eq!(texts(&mut app, tree), vec!["b", "footer"]);
+
+    set_var(&mut app, tree, "items", Value::list(["a", "b", "c"]));
+    assert_eq!(texts(&mut app, tree), vec!["a", "b", "c", "footer"]);
+
+    set_var(&mut app, tree, "show-header", true);
+    assert_eq!(
+        texts(&mut app, tree),
+        vec!["header", "a", "b", "c", "footer"]
+    );
+
+    set_var(&mut app, tree, "items", Value::list(["z"]));
+    assert_eq!(texts(&mut app, tree), vec!["header", "z", "footer"]);
+
+    // Despawned entities are gone.
+    let mut q = app.world_mut().query::<&Text>();
+    assert_eq!(q.iter(app.world()).count(), 3);
+}
+
+#[test]
+fn buttons_emit_events() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+style button +hover { background-color: #808080; }
+layout button {
+  emit "button pressed" on down;
+  emit "clicked" on click;
+  with p { text: "Click me"; }
+}
+layout p {
+  text: "waiting";
+  on event local e if $e == "clicked" { text: "done"; }
+}
+"#,
+    );
+    let mut q = app.world_mut().query_filtered::<Entity, With<Button>>();
+    let button = q.single(app.world()).unwrap();
+
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Hovered;
+    app.update();
+    assert_eq!(
+        app.world().get::<BackgroundColor>(button).unwrap().0,
+        Srgba::hex("808080").unwrap().into()
+    );
+
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+    app.update();
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Hovered;
+    app.update();
+
+    let events: Vec<NekoEvent> = app
+        .world_mut()
+        .resource_mut::<Messages<NekoEvent>>()
+        .drain()
+        .collect();
+    let values: Vec<Value> = events.iter().map(|e| e.value.clone()).collect();
+    assert_eq!(
+        values,
+        vec![Value::from("button pressed"), Value::from("clicked")]
+    );
+    assert_eq!(events[0].tree, tree);
+    assert_eq!(events[0].element, Some(button));
+    assert_eq!(texts(&mut app, tree), vec!["Click me", "done"]);
+}
+
+#[test]
+fn engine_events_and_disabled_buttons() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+var locked = true;
+layout button { disabled: $locked; emit "x" on down; }
+layout p {
+  text: "-";
+  on event local e { text: "got " + $e; }
+}
+"#,
+    );
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .emit(42);
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["got 42"]);
+
+    let mut q = app.world_mut().query_filtered::<Entity, With<Button>>();
+    let button = q.single(app.world()).unwrap();
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
+    app.update();
+    assert_eq!(app.world().resource::<Messages<NekoEvent>>().len(), 0);
+}
+
+#[test]
+fn hot_reload_keeps_variables() {
+    let mut app = app();
+    let asset = NekoMaidUI::from_source("var name = \"a\"; layout p { text: $name; }").unwrap();
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .add(asset);
+    let tree = app
+        .world_mut()
+        .spawn(NekoUITree::new(handle.clone()).with_var("name", "engine"))
+        .id();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["engine"]);
+
+    let new =
+        NekoMaidUI::from_source("var name = \"b\"; layout p { text: \"<\" + $name + \">\"; }")
+            .unwrap();
+    app.world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .insert(handle.id(), new)
+        .unwrap();
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["<engine>"]);
+    let mut q = app.world_mut().query::<&Text>();
+    assert_eq!(q.iter(app.world()).count(), 1);
+}
+
+#[test]
+fn widgets_and_outputs_render() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+def card {
+  input title = "Card";
+  layout div {
+    with p { text: $title; }
+    with div { output body; }
+  }
+}
+layout card {
+  title: "Stats";
+  with p in body { text: "HP: 10"; }
+}
+"#,
+    );
+    assert_eq!(texts(&mut app, tree), vec!["Stats", "HP: 10"]);
+}
+
+#[test]
+fn text_inputs_and_sliders_spawn_parts() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+layout text-input { placeholder: "Name..."; }
+layout slider { min: 0; max: 10; value: 5; }
+"#,
+    );
+    assert_eq!(texts(&mut app, tree), vec!["Name..."]);
+}
+
+#[test]
+fn animations_rotate_elements() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+animation spin { time: 0.25s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+layout div { on load { play spin; } }
+"#,
+    );
+    let mut q = app
+        .world_mut()
+        .query_filtered::<&UiTransform, With<NekoElement>>();
+    let first = q.single(app.world()).unwrap().rotation;
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    app.update();
+    let second = q.single(app.world()).unwrap().rotation;
+    assert_ne!(first, second);
+}
+
+#[test]
+fn engine_cannot_set_top_level_locals() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        "var score = 1; local double = 2 * $score; layout p { text: $double; }",
+    );
+    set_var(&mut app, tree, "double", 100);
+    assert_eq!(texts(&mut app, tree), vec!["2"]);
+    set_var(&mut app, tree, "score", 4);
+    assert_eq!(texts(&mut app, tree), vec!["8"]);
+    let t = app.world().get::<NekoUITree>(tree).unwrap();
+    assert_eq!(t.get_var("double"), Some(&Value::Number(8.0)));
+}

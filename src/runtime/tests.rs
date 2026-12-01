@@ -1,0 +1,683 @@
+use std::sync::Arc;
+
+use pretty_assertions::assert_eq;
+
+use super::arena::Id;
+use super::*;
+use crate::compile::compile;
+use crate::compile::props::{self, InteractionKind, native_class};
+use crate::lang::parse;
+
+fn rt(src: &str) -> Runtime {
+    let program = compile(&parse(src).expect("parse")).expect("compile");
+    Runtime::new(Arc::new(program))
+}
+
+/// All elements in realized depth-first order.
+fn elems(rt: &Runtime) -> Vec<Id> {
+    fn walk(rt: &Runtime, items: &[FragItem], out: &mut Vec<Id>) {
+        for i in items {
+            match i {
+                FragItem::Elem(e) => {
+                    out.push(*e);
+                    walk(rt, &rt.elems[*e].children, out);
+                }
+                FragItem::Frag(f) => walk(rt, &rt.frags[*f].items, out),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(rt, &rt.root_children, &mut out);
+    out
+}
+
+fn prop_id(rt: &Runtime, name: &str) -> PropId {
+    PropId(
+        rt.program
+            .props
+            .iter()
+            .position(|p| &**p == name)
+            .expect("prop") as u16,
+    )
+}
+
+fn get(rt: &Runtime, e: Id, name: &str) -> Value {
+    rt.resolve(e, prop_id(rt, name))
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// The `text` of every element that has one.
+fn texts(rt: &Runtime) -> Vec<String> {
+    elems(rt)
+        .into_iter()
+        .filter_map(|e| rt.resolve(e, props::TEXT).map(Value::to_display_string))
+        .collect()
+}
+
+fn set(rt: &mut Runtime, name: &str, v: impl Into<Value>) {
+    let slot = rt.program.global_index[name];
+    rt.set_global(slot, v.into());
+    rt.update(0.0);
+}
+
+fn find_text(rt: &Runtime, text: &str) -> Id {
+    elems(rt)
+        .into_iter()
+        .find(|e| {
+            rt.resolve(*e, props::TEXT)
+                .map(Value::to_display_string)
+                .as_deref()
+                == Some(text)
+        })
+        .expect("element with text")
+}
+
+#[test]
+fn style_precedence() {
+    let r = rt(r#"
+style p { color: black; }
+layout p { text: "A"; }
+layout p { color: red; text: "B"; }
+style p { color: green; }
+layout p { text: "C"; }
+"#);
+    let e = elems(&r);
+    // Styles apply regardless of order relative to layouts; later styles win.
+    assert_eq!(get(&r, e[0], "color"), Value::from("green"));
+    assert_eq!(get(&r, e[1], "color"), Value::from("red"));
+    assert_eq!(get(&r, e[2], "color"), Value::from("green"));
+}
+
+#[test]
+fn globals_propagate_through_locals() {
+    let mut r = rt(r#"
+var scale = 1.0;
+var other = 0;
+layout p {
+  local fs = 12px * $scale;
+  font-size: $fs;
+}
+layout p { text: "unrelated"; width: $other; }
+"#);
+    let e = elems(&r);
+    assert_eq!(get(&r, e[0], "font-size"), Value::Pixels(12.0));
+    r.take_dirty();
+
+    set(&mut r, "scale", 2.0);
+    assert_eq!(get(&r, e[0], "font-size"), Value::Pixels(24.0));
+    let dirty = r.take_dirty();
+    assert_eq!(dirty.len(), 1);
+    assert_eq!(dirty[0].0, e[0]);
+    assert_eq!(dirty[0].1.as_slice(), &[props::FONT_SIZE]);
+
+    // Setting the same value does nothing.
+    set(&mut r, "scale", 2.0);
+    assert!(r.take_dirty().is_empty());
+}
+
+#[test]
+fn widgets_inputs_and_forwarding() {
+    let r = rt(r#"
+def h1 {
+  input text = "Header";
+  local math = 1 + 2;
+  layout p {
+    font-size: 24px;
+    color: black;
+    text: $text + " " + $math;
+  }
+}
+layout div {
+  layout h1 { text: "My Header"; color: blue; margin: auto; }
+  with h1;
+}
+"#);
+    assert_eq!(texts(&r), vec!["My Header 3", "Header 3"]);
+    let e = elems(&r);
+    assert_eq!(get(&r, e[1], "color"), Value::from("blue"));
+    assert_eq!(get(&r, e[1], "margin"), Value::from("auto"));
+    assert_eq!(get(&r, e[1], "font-size"), Value::Pixels(24.0));
+    assert_eq!(get(&r, e[2], "color"), Value::from("black"));
+}
+
+#[test]
+fn nested_widget_forwarding() {
+    let r = rt(r#"
+def inner {
+  input label = "inner";
+  layout p { text: $label; }
+}
+def outer {
+  input title = "outer";
+  layout inner { label: $title + "!"; }
+}
+layout outer { title: "hi"; }
+layout outer { label: "direct"; }
+"#);
+    // Forwarded fields reach inputs of nested widgets and take priority.
+    assert_eq!(texts(&r), vec!["hi!", "direct"]);
+}
+
+#[test]
+fn outputs() {
+    let r = rt(r#"
+def card {
+  layout div {
+    with div { with p { text: "["; } output head; with p { text: "]"; } }
+    with div { output body; }
+  }
+}
+def tagline { layout div { output; } }
+layout card {
+  with p in body { text: "body"; }
+  with p in head { text: "head"; }
+}
+layout tagline { with p { text: "tag"; } }
+"#);
+    assert_eq!(texts(&r), vec!["[", "head", "]", "body", "tag"]);
+}
+
+#[test]
+fn outputs_through_nested_widgets() {
+    let r = rt(r#"
+def centered { layout div { output; } }
+def card {
+  layout centered {
+    with div {
+      with div { output header; }
+      output;
+    }
+  }
+}
+layout card {
+  with p in header { text: "a"; }
+  with p { text: "b"; }
+}
+"#);
+    assert_eq!(texts(&r), vec!["a", "b"]);
+    // centered div > div > (div > p a, p b)
+    let e = elems(&r);
+    assert_eq!(e.len(), 5);
+    assert_eq!(r.elems[e[4]].parent, Some(e[1]));
+    assert_eq!(r.elems[e[3]].parent, Some(e[2]));
+}
+
+#[test]
+fn loops_and_conditions() {
+    let mut r = rt(r#"
+var status-effects = [];
+var god-mode = false;
+
+def effect {
+  input name = "Unknown Effect";
+  input color = #00AA33;
+  layout p { text: $name; color: $color; }
+}
+
+layout div {
+  with effect
+      for local e of $status-effects
+      if not $god-mode {
+    name: $e.name;
+  }
+  with effect if $god-mode {
+    name: "God Mode";
+    color: white;
+  }
+}
+
+style effect if $god-mode { color: blue; }
+"#);
+    assert!(texts(&r).is_empty());
+
+    let poison = Value::dict([("name", "Poison")]);
+    let burn = Value::dict([("name", "Burn")]);
+    set(&mut r, "status-effects", Value::list([poison.clone()]));
+    assert_eq!(texts(&r), vec!["Poison"]);
+    assert!(r.children_dirty.iter().any(|p| p.is_some()));
+
+    set(
+        &mut r,
+        "status-effects",
+        Value::list([poison.clone(), burn.clone()]),
+    );
+    assert_eq!(texts(&r), vec!["Poison", "Burn"]);
+    let burn_elem = find_text(&r, "Burn");
+    assert_eq!(
+        get(&r, burn_elem, "color"),
+        Value::Color(bevy::color::Srgba::hex("00AA33").unwrap().into())
+    );
+
+    // Updating an item in place keeps the element.
+    set(
+        &mut r,
+        "status-effects",
+        Value::list([burn.clone(), burn.clone()]),
+    );
+    assert_eq!(texts(&r), vec!["Burn", "Burn"]);
+    assert!(elems(&r).contains(&burn_elem));
+
+    set(&mut r, "god-mode", true);
+    assert_eq!(texts(&r), vec!["God Mode"]);
+    // The usage sets `color: white` which beats the style.
+    let god = find_text(&r, "God Mode");
+    assert_eq!(get(&r, god, "color"), Value::from("white"));
+
+    set(&mut r, "god-mode", false);
+    set(&mut r, "status-effects", Value::list(Vec::<Value>::new()));
+    assert!(texts(&r).is_empty());
+    assert_eq!(elems(&r).len(), 1);
+}
+
+#[test]
+fn styles_bind_widget_inputs() {
+    let mut r = rt(r#"
+var god-mode = false;
+def effect {
+  input color = red;
+  layout p { color: $color; text: "x"; }
+}
+layout effect;
+style effect if $god-mode { color: blue; }
+"#);
+    let e = elems(&r)[0];
+    assert_eq!(get(&r, e, "color"), Value::from("red"));
+    set(&mut r, "god-mode", true);
+    assert_eq!(get(&r, e, "color"), Value::from("blue"));
+    set(&mut r, "god-mode", false);
+    assert_eq!(get(&r, e, "color"), Value::from("red"));
+}
+
+#[test]
+fn class_hierarchies() {
+    let r = rt(r#"
+style div {
+  with * !tooltip {
+    with p +name-slot {
+      font-size: 20px;
+    }
+  }
+}
+layout div {
+  class enemy-stats;
+  with div {
+    class header;
+    with div {
+      class tooltip;
+      with p { class name-slot; text: "tooltip"; }
+    }
+    with div {
+      with p { class name-slot; text: "Slime"; }
+    }
+  }
+  with div {
+    with p { class name-slot; text: "too shallow"; }
+  }
+}
+"#);
+    let slime = find_text(&r, "Slime");
+    let tooltip = find_text(&r, "tooltip");
+    assert_eq!(get(&r, slime, "font-size"), Value::Pixels(20.0));
+    assert_eq!(get(&r, tooltip, "font-size"), Value::Null);
+    // `div > * > p`: the shallow p's parent has no tooltip class and its
+    // grandparent is a div, so it matches too.
+    let shallow = find_text(&r, "too shallow");
+    assert_eq!(get(&r, shallow, "font-size"), Value::Pixels(20.0));
+}
+
+#[test]
+fn conditional_classes() {
+    let mut r = rt(r#"
+var scale = 1.0;
+style div +big { width: 100px; }
+style div +big { with p { color: red; } }
+layout div {
+  local big-enough = $scale > 1.5;
+  class big if $big-enough;
+  with p { text: "x"; }
+}
+"#);
+    let e = elems(&r);
+    assert_eq!(get(&r, e[0], "width"), Value::Null);
+    set(&mut r, "scale", 2.0);
+    assert_eq!(get(&r, e[0], "width"), Value::Pixels(100.0));
+    assert_eq!(get(&r, e[1], "color"), Value::from("red"));
+    set(&mut r, "scale", 1.0);
+    assert_eq!(get(&r, e[1], "color"), Value::Null);
+}
+
+#[test]
+fn native_classes_and_emits() {
+    let mut r = rt(r#"
+style button +hover { background-color: gray; }
+style button +down { background-color: black; }
+layout button {
+  emit "button pressed" on down;
+  with p { text: "click"; }
+}
+layout p {
+  on event local e if starts_with($e, "button") {
+    text: "got " + $e;
+  }
+}
+"#);
+    let e = elems(&r);
+    let button = e[0];
+    r.set_native_class(button, native_class::HOVER, true);
+    r.update(0.0);
+    assert_eq!(get(&r, button, "background-color"), Value::from("gray"));
+    r.set_native_class(button, native_class::DOWN, true);
+    r.interact(button, InteractionKind::Down);
+    r.update(0.0);
+    assert_eq!(get(&r, button, "background-color"), Value::from("black"));
+    assert_eq!(r.outgoing.len(), 1);
+    assert_eq!(r.outgoing[0].value, Value::from("button pressed"));
+    assert_eq!(get(&r, e[2], "text"), Value::from("got button pressed"));
+
+    // Events from the engine also reach handlers.
+    r.emit(Value::from("other"));
+    r.update(0.0);
+    assert_eq!(get(&r, e[2], "text"), Value::from("got button pressed"));
+    r.emit(Value::from("button 2"));
+    r.update(0.0);
+    assert_eq!(get(&r, e[2], "text"), Value::from("got button 2"));
+}
+
+#[test]
+fn disabled_elements() {
+    let mut r = rt(r#"
+var locked = true;
+style button +disabled { background-color: gray; }
+layout button { disabled: $locked; emit "x" on click; }
+"#);
+    let b = elems(&r)[0];
+    assert!(!r.is_enabled(b));
+    assert_eq!(get(&r, b, "background-color"), Value::from("gray"));
+    set(&mut r, "locked", false);
+    assert!(r.is_enabled(b));
+    assert_eq!(get(&r, b, "background-color"), Value::Null);
+}
+
+#[test]
+fn slider_values() {
+    let mut r = rt(r#"
+var volume = 0.25;
+layout slider {
+  value: $volume;
+  emit "selected " + $value on changed;
+  with p { text: "Volume: " + $value; }
+}
+"#);
+    let e = elems(&r);
+    assert_eq!(r.intrinsic(e[0]), Some(&Value::Number(0.25)));
+    assert_eq!(texts(&r), vec!["Volume: 0.25"]);
+
+    r.set_intrinsic(e[0], Value::Number(0.5));
+    r.update(0.0);
+    assert_eq!(texts(&r), vec!["Volume: 0.5"]);
+    assert_eq!(r.outgoing[0].value, Value::from("selected 0.5"));
+
+    // The engine can still drive the value.
+    set(&mut r, "volume", 0.75);
+    assert_eq!(texts(&r), vec!["Volume: 0.75"]);
+}
+
+#[test]
+fn triggers() {
+    let mut r = rt(r#"
+var star = false;
+var log = [];
+animation rainbow { keyframes { 0 { color: red; } } }
+animation idle { keyframes { 0 { color: white; } } }
+layout p {
+  text: "a";
+  on load { play idle; }
+  on change($star) if $star { play rainbow; }
+  on change($star) if not $star { play idle; }
+}
+layout p {
+  text: "b";
+  on push($log) local item { text: "last: " + $item; }
+}
+"#);
+    let e = elems(&r);
+    assert_eq!(get(&r, e[0], "color"), Value::from("white"));
+    set(&mut r, "star", true);
+    assert_eq!(get(&r, e[0], "color"), Value::from("red"));
+    set(&mut r, "star", false);
+    assert_eq!(get(&r, e[0], "color"), Value::from("white"));
+
+    set(&mut r, "log", Value::list([1]));
+    assert_eq!(get(&r, e[1], "text"), Value::from("last: 1"));
+    set(&mut r, "log", Value::list([1, 2]));
+    assert_eq!(get(&r, e[1], "text"), Value::from("last: 2"));
+    set(&mut r, "log", Value::list([5]));
+    assert_eq!(get(&r, e[1], "text"), Value::from("last: 2"));
+}
+
+#[test]
+fn class_triggers() {
+    let mut r = rt(r#"
+layout button {
+  on class-added(hover) { text: "hovered"; }
+  on class-removed(hover) { text: "left"; }
+}
+"#);
+    let b = elems(&r)[0];
+    r.set_native_class(b, native_class::HOVER, true);
+    r.update(0.0);
+    assert_eq!(get(&r, b, "text"), Value::from("hovered"));
+    r.set_native_class(b, native_class::HOVER, false);
+    r.update(0.0);
+    assert_eq!(get(&r, b, "text"), Value::from("left"));
+}
+
+#[test]
+fn animations() {
+    let mut r = rt(r#"
+layout div {
+  on load {
+    play spin for 1.5s then play none;
+  }
+}
+animation spin {
+  time: 1s;
+  loop: true;
+  keyframes {
+    0 { rotation: 0; }
+    1 { rotation: 360; }
+  }
+}
+"#);
+    let e = elems(&r)[0];
+    assert_eq!(get(&r, e, "rotation"), Value::Number(0.0));
+    r.update(0.25);
+    assert_eq!(get(&r, e, "rotation"), Value::Number(90.0));
+    r.update(1.0);
+    assert_eq!(get(&r, e, "rotation"), Value::Number(90.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "rotation"), Value::Null);
+    assert!(r.animating.is_empty());
+}
+
+#[test]
+fn non_looping_animations_hold() {
+    let mut r = rt(r#"
+animation fade { time: 1s; ease: linear; keyframes { 0 { opacity: 0; } 1 { opacity: 1; } } }
+layout div { on load { play fade; } }
+"#);
+    let e = elems(&r)[0];
+    r.update(0.5);
+    assert_eq!(get(&r, e, "opacity"), Value::Number(0.5));
+    r.update(1.0);
+    assert_eq!(get(&r, e, "opacity"), Value::Number(1.0));
+    r.update(1.0);
+    assert_eq!(get(&r, e, "opacity"), Value::Number(1.0));
+    assert!(r.animating.is_empty());
+}
+
+#[test]
+fn engine_overrides_computed_globals() {
+    let mut r = rt("var a = 1; var b = $a * 2; layout p { text: $b; }");
+    assert_eq!(texts(&r), vec!["2"]);
+    set(&mut r, "a", 5);
+    assert_eq!(texts(&r), vec!["10"]);
+    set(&mut r, "b", 7);
+    assert_eq!(texts(&r), vec!["7"]);
+    set(&mut r, "a", 6);
+    assert_eq!(texts(&r), vec!["7"]);
+}
+
+#[test]
+fn large_lists_only_touch_changed_items() {
+    let mut r = rt(r#"
+var items = [];
+var unrelated = 0;
+layout div {
+  with p for local i of $items { text: $i; }
+}
+"#);
+    set(&mut r, "items", Value::list(0..1000));
+    assert_eq!(elems(&r).len(), 1001);
+    r.take_dirty();
+    r.spawned.clear();
+
+    let mut v: Vec<Value> = (0..1000).map(Value::from).collect();
+    v[500] = Value::from("changed");
+    set(&mut r, "items", Value::list(v.clone()));
+    let dirty = r.take_dirty();
+    assert_eq!(dirty.len(), 1);
+    assert!(r.spawned.is_empty());
+
+    v.push(Value::from("new"));
+    set(&mut r, "items", Value::list(v));
+    assert_eq!(r.spawned.len(), 1);
+
+    set(&mut r, "unrelated", 5);
+    assert!(r.take_dirty().len() <= 1);
+}
+
+#[test]
+fn destroyed_elements_release_cells() {
+    let mut r = rt(r#"
+var show = true;
+var n = 1;
+def w { input x = 0; layout div { with p { local y = $x + $n; text: $y; } } }
+layout w if $show { x: $n; }
+"#);
+    let cells = r.cells.len();
+    set(&mut r, "show", false);
+    assert!(r.cells.len() < cells);
+    assert_eq!(elems(&r).len(), 0);
+    set(&mut r, "n", 2);
+    set(&mut r, "show", true);
+    assert_eq!(texts(&r), vec!["4"]);
+    assert_eq!(r.cells.len(), cells);
+}
+
+#[test]
+fn null_means_unset() {
+    let mut r = rt(r#"
+var selected = false;
+style p { color: gray; }
+def tag {
+  input color = green;
+  layout p { color: $color; }
+}
+layout p { color: if $selected then red else null; }
+layout tag { color: null; }
+"#);
+    let e = elems(&r);
+    assert_eq!(get(&r, e[0], "color"), Value::from("gray"));
+    assert_eq!(get(&r, e[1], "color"), Value::from("green"));
+    set(&mut r, "selected", true);
+    assert_eq!(get(&r, e[0], "color"), Value::from("red"));
+}
+
+#[test]
+fn top_level_locals_follow_globals() {
+    let mut r = rt(r#"
+var score = 0;
+local double = 2 * $score;
+local magic-number = 3;
+layout p { text: $double + $magic-number; }
+"#);
+    assert_eq!(texts(&r), vec!["3"]);
+    set(&mut r, "score", 5);
+    assert_eq!(texts(&r), vec!["13"]);
+}
+
+#[test]
+fn play_speed() {
+    let mut r = rt(r#"
+animation spinner {
+  time: 1s;
+  loop: true;
+  keyframes { 0 { rotation: 0; } 1 { rotation: 360; } }
+}
+animation fade-in { time: 1s; keyframes { 0 { opacity: 0; } 1 { opacity: 1; } } }
+animation pulse { keyframes { 0 { scale: 2; } } }
+layout div { on load { play spinner for 1.5s at 1.5; } }
+layout div { on load { play fade-in at 0.5 then play pulse; } }
+"#);
+    let e = elems(&r);
+
+    // 0.5 real seconds at 1.5x is 0.75 of a cycle.
+    r.update(0.5);
+    assert_eq!(get(&r, e[0], "rotation"), Value::Number(270.0));
+    // At half speed, the 1 second fade is only a quarter done.
+    assert_eq!(get(&r, e[1], "opacity"), Value::Number(0.25));
+
+    // `for` counts real seconds, not animation time.
+    r.update(0.9);
+    assert!(get(&r, e[0], "rotation") != Value::Null);
+    r.update(0.1);
+    assert_eq!(get(&r, e[0], "rotation"), Value::Null);
+
+    // The fade takes 2 real seconds, then `pulse` starts.
+    assert_eq!(get(&r, e[1], "scale"), Value::Null);
+    r.update(0.5);
+    assert_eq!(get(&r, e[1], "scale"), Value::Number(2.0));
+}
+
+#[test]
+fn play_loop_count() {
+    let mut r = rt(r#"
+animation pulse { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+animation idle { keyframes { 0 { scale: 5; } } }
+layout div { on load { play pulse loop 2 then play idle; } }
+layout div { on load { play spin loop 1 at 2 then play idle; } }
+layout div { on load { play pulse loop 2 for 3s then play idle; } }
+"#);
+    let e = elems(&r);
+
+    // A non-looping animation repeats for the given number of cycles.
+    r.update(1.5);
+    assert_eq!(get(&r, e[0], "scale"), Value::Number(1.5));
+    // A looping animation stops after its cycles. (At 2x speed, 1 cycle is 0.5s.)
+    assert_eq!(get(&r, e[1], "scale"), Value::Number(5.0));
+    assert_eq!(get(&r, e[1], "rotation"), Value::Null);
+
+    r.update(0.6);
+    assert_eq!(get(&r, e[0], "scale"), Value::Number(5.0));
+
+    // With `for`, the last frame is held until the time runs out.
+    assert_eq!(get(&r, e[2], "scale"), Value::Number(2.0));
+    r.update(1.0);
+    assert_eq!(get(&r, e[2], "scale"), Value::Number(5.0));
+}
+
+#[test]
+fn normalized_keyframes_animate() {
+    let mut r = rt(r#"
+animation grow { time: 1s; keyframes { 0 { width: 0px; } 5 { width: 50px; } 10 { width: 200px; } } }
+layout div { on load { play grow; } }
+"#);
+    let e = elems(&r)[0];
+    r.update(0.25);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(25.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(125.0));
+}

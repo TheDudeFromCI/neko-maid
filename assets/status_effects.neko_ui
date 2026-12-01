@@ -1,0 +1,51 @@
+// The status effects example from the language spec. Press P to add poison,
+// B to add burn, C to clear, and G to toggle god mode.
+
+var status-effects = [];
+var god-mode = false;
+
+def effect {
+  input name = "Unknown Effect";
+  input color = #00AA33;
+
+  layout p {
+    font-size: 24px;
+    text: $name;
+    color: $color;
+  }
+}
+
+// Conditions can also be applied to styles. `color` is an input of `effect`,
+// so this style sets the input.
+style effect if $god-mode {
+  color: blue;
+}
+
+layout div {
+  width: 50%;
+  height: 50%;
+  margin: auto;
+  flex-direction: column;
+  row-gap: 4px;
+  padding: 12px;
+  background-color: #1d1d1d;
+  border-radius: 8px;
+
+  with effect
+      for local e of $status-effects
+      if not $god-mode {
+    name: $e.name;
+    color: $e.color;
+  }
+
+  with effect
+      if $god-mode {
+    name: "God Mode";
+    color: white;
+  }
+
+  with p if len($status-effects) == 0 and not $god-mode {
+    color: #777;
+    text: "No status effects.";
+  }
+}

@@ -1,0 +1,46 @@
+// The basics: layouts, variables, locals, styles and widgets.
+
+var scale = 1.0;
+var name = "World";
+
+style p {
+  color: black;
+}
+
+def badge {
+  input label = "Badge";
+
+  layout div {
+    padding: 4px;
+    border-radius: 4px;
+    background-color: #ffd080;
+
+    with p {
+      font-size: 14px;
+      text: $label;
+    }
+  }
+}
+
+layout div {
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  row-gap: 12px;
+  background-color: #f4efe6;
+
+  with p {
+    local fs = 24px * $scale;
+    font-size: $fs;
+    text: "Hello, " + $name + "!";
+  }
+
+  with div {
+    column-gap: 8px;
+
+    with badge { label: "scale: " + fixed($scale, 2); }
+    with badge { label: "Edit assets/hello.neko_ui while this runs!"; background-color: #c0e0ff; }
+  }
+}

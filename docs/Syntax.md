@@ -1,0 +1,701 @@
+# NekoMaid UI Syntax
+
+NekoMaid files (`.neko_ui`) describe a UI as a tree of elements. The engine
+feeds data in through **global variables** and **events**, and the UI sends
+data back through **emitted events**. All UI design stays in the `.neko_ui`
+files, which are hot reloaded while the game runs.
+
+Files are read from top to bottom. When two definitions conflict, the later
+one wins.
+
+- [Comments](#comments)
+- [Values](#values)
+- [Expressions](#expressions)
+- [Variables](#variables)
+- [Layouts](#layouts)
+- [Styles](#styles)
+- [Classes](#classes)
+- [Widgets](#widgets)
+- [Conditions and Loops](#conditions-and-loops)
+- [Native Widgets](#native-widgets)
+- [Events](#events)
+- [Triggers](#triggers)
+- [Animations](#animations)
+- [Imports](#imports)
+- [Properties](#properties)
+- [Functions](#functions)
+- [Using NekoMaid from Rust](#using-nekomaid-from-rust)
+
+## Comments
+
+```nekomaid
+// A line comment.
+
+/* A block
+   comment. */
+```
+
+## Values
+
+| Type    | Examples                                  | Notes                                                       |
+| ------- | ----------------------------------------- | ----------------------------------------------------------- |
+| Number  | `12`, `0.13`, `-42.0`, `90deg`            | A decimal point must be preceded by a digit (`.1` is invalid). `deg` is just a number. |
+| Pixels  | `50px`                                    |                                                             |
+| Percent | `75.3%`                                   |                                                             |
+| Time    | `1.5s`, `250ms`                           | Stored as a number of seconds.                              |
+| Boolean | `true`, `false`                           |                                                             |
+| Null    | `null`                                    | The absence of a value. Assigning `null` to a property leaves it unset. |
+| Color   | `#abc`, `#abcd`, `#01ab23`, `#ab12cd34`   | 3, 4, 6 or 8 hex digits. CSS color names like `red` also work wherever a color is expected. |
+| String  | `"Hello"`, `'single'`, `` `tick` ``, `auto` | Supports `\n`, `\t`, `\"` and `\\` escapes. A bare identifier is a string. |
+| List    | `[1, "apple", 23px, [`nested`, #abc],]`   | Trailing commas are allowed.                                |
+| Dict    | `{ color: #fff, width: 50%, "a key": 1 }` | Keys are identifiers or strings.                            |
+
+Bare identifiers are strings, which is what makes `flex-direction: column;`
+work. The words `true`, `false`, `null`, `not`, `and`, `or`, `is`, `if`,
+`then` and `else` are reserved in expressions.
+
+## Expressions
+
+Anywhere a value is expected, an expression may be used.
+
+```nekomaid
+$scale * 12px                 // 12px when $scale is 1
+"selected " + $value          // string concatenation
+$enemies[0].name              // list and dict access
+if $hp < 10 then red else white
+not $god-mode and len($status-effects) > 0
+0..5                          // [0, 1, 2, 3, 4]
+1..=5                         // [1, 2, 3, 4, 5]
+starts_with($e, "found")      // function call
+```
+
+Operators, from lowest to highest precedence:
+
+| Operators                                  | Description                                   |
+| ------------------------------------------ | --------------------------------------------- |
+| `or`, `\|\|`                               | Logical or                                    |
+| `and`, `&&`                                | Logical and                                   |
+| `not`                                      | Logical not                                   |
+| `==`, `is`, `!=`, `<`, `<=`, `>`, `>=`     | Comparison                                    |
+| `..`, `..=`                                | Ranges, producing a list of numbers           |
+| `+`, `-`                                   | Addition, subtraction, string and list concatenation |
+| `*`, `/`, `%`                              | Multiplication, division, remainder           |
+| `-`, `+`, `!`                              | Negation, logical not                         |
+| `^`, `**`                                  | Power (right associative)                     |
+| `.name`, `[index]`, `f(...)`               | Field access, indexing, function calls        |
+
+Units follow simple rules: `px + px` is `px`, `px * number` is `px`,
+`px / px` is a plain number, and a plain number combined with a unit takes
+that unit. Mixing `px` and `%` is an error. Lists can be indexed with negative
+numbers to count from the end, and reading a missing field or index gives
+`null`.
+
+Constant expressions are computed once when the file is loaded, and errors in
+them are reported as compile errors.
+
+## Variables
+
+All variables are read only inside of NekoMaid. They are referenced with `$`.
+Variable names may contain dashes, so write `$a - $b` with spaces.
+
+### Global variables
+
+Global variables receive data from the engine, which can change them at any
+time. The value given is the default.
+
+```nekomaid
+var scale = 1.0;
+var player = { name: "Neko", hp: 10 };
+var doubled = $scale * 2;   // recomputed when $scale changes, unless the engine sets it
+```
+
+### Top level local variables
+
+A `local` declared at the top level is a global that the engine cannot
+change. Use it for derived values and constants shared by the whole file.
+
+```nekomaid
+var score = 0;
+
+// Locals cannot be edited, so double is always twice the value of score.
+local double = 2 * $score;
+
+// Acts like a constant.
+local magic-number = 3;
+```
+
+The engine can read these with `NekoUITree::get_var`, but `set_var` ignores
+them with a warning. Like `var`, they are brought in by imports.
+
+### Local variables
+
+Local variables transform data. They can be declared in layouts, widgets and
+styles, and are visible to everything inside the block, including children.
+They can be declared in any order.
+
+```nekomaid
+layout p {
+  local fs = 12px * $scale;
+  font-size: $fs;
+
+  // Variables cannot be reassigned.
+  // fs = 14px;
+}
+```
+
+## Layouts
+
+Layout blocks draw elements to the screen.
+
+```nekomaid
+// Draw a red box.
+layout div {
+  background-color: red;
+  width: 100px;
+  height: 75%;
+}
+```
+
+Elements are nested with `with` (or `layout`) to form hierarchies. A `;` can
+replace an empty body.
+
+```nekomaid
+layout div {
+  with p {
+    text: "Hello, world.";
+  }
+  with div;
+}
+```
+
+Property assignments use `name: value;`. If a property is assigned twice in a
+block, the last assignment wins. Assigning `null` leaves the property unset,
+so styles or defaults apply instead:
+
+```nekomaid
+layout p {
+  color: if $selected then red else null;
+}
+```
+
+## Styles
+
+Style blocks set default property values for every element that matches
+their selector.
+
+```nekomaid
+style p {
+  color: black;
+}
+
+layout p {
+  // Colored black.
+  text: "A";
+}
+
+layout p {
+  // Fields on the element always override styles.
+  color: red;
+  text: "B";
+}
+```
+
+Styles apply to all elements regardless of where the layout is in the file.
+When several styles set the same property, the one defined later in the file
+wins. Property values in styles can use global variables and the style's own
+`local` variables.
+
+Properties are resolved in this order, highest priority first:
+
+1. Values from a running animation.
+2. Values set by `on` blocks.
+3. Fields of the element.
+4. Matching styles, later ones first.
+5. The property's default.
+
+### Selectors
+
+A selector is a widget name (or `*` for any widget), followed by required
+classes (`+class`) and forbidden classes (`!class`). Nested `with` blocks
+match direct children.
+
+```nekomaid
+// Any div
+style div {
+  // ...with any child that does not have the tooltip class...
+  with * !tooltip {
+    // ...whose child is a span with the name-slot class.
+    with span +name-slot {
+      font-size: 20px;
+    }
+  }
+}
+```
+
+Styles can match custom widgets by name. Fields that are inputs of the
+widget set the input. Other fields apply to the widget's root element.
+
+### Conditional styles
+
+```nekomaid
+style effect if $god-mode {
+  color: blue;
+}
+```
+
+## Classes
+
+Elements can have any number of classes. A class can be conditional.
+
+```nekomaid
+layout div {
+  class enemy-stats;
+  class flashing;
+
+  local big-enough = $scale > 1.5;
+  class big if $big-enough;
+}
+```
+
+Interactive native widgets also receive **native classes** automatically:
+
+| Class      | When                                           |
+| ---------- | ---------------------------------------------- |
+| `hover`    | The pointer is over the element.               |
+| `down`     | The pointer is pressed on the element.         |
+| `focused`  | The element has keyboard focus (text inputs).  |
+| `disabled` | The element's `disabled` property is true.     |
+
+```nekomaid
+style button +hover { background-color: #945710; }
+style button +down { background-color: #8f7a65; }
+```
+
+## Widgets
+
+Widgets are reusable element hierarchies. They are not drawn directly; they
+are constructors that can be used anywhere in place of a native element.
+
+```nekomaid
+def h1 {
+  // Inputs are parameters. The value is the default.
+  input text = "Header";
+
+  // Locals can be used too.
+  local math = 1 + 2;
+
+  // Styles cannot be defined in widgets.
+
+  // Widgets must have exactly one layout.
+  layout p {
+    font-size: 24px;
+    text: $text;   // Inputs are used like any other variable.
+  }
+}
+
+layout div {
+  with h1 {
+    // Inputs are assigned like any other field.
+    text: "My Header";
+
+    // Other fields are forwarded to the root element of the widget, and
+    // override the widget's own fields.
+    color: blue;
+    margin: auto;
+  }
+}
+```
+
+Classes, `emit` statements and `on` blocks on a widget are also forwarded to
+its root element. A widget's root layout can itself be another custom widget,
+and forwarded fields can set that widget's inputs.
+
+Inside of a widget, only globals, the widget's inputs and its locals are
+visible. Variables from where the widget is used are not.
+
+### Outputs
+
+A widget can define named outputs where the children given to it are placed.
+Children choose an output with `in`; without it they go to the `default`
+output.
+
+```nekomaid
+def card {
+  layout div {
+    with div { output head; }
+    with div { output body; }
+  }
+}
+
+layout card {
+  with p in head { text: "Title"; }
+  with p in body { text: "Content"; }
+}
+
+def tagline {
+  layout div {
+    // Shorthand for `output default;`
+    output;
+  }
+}
+
+layout tagline {
+  // No `in`, so this goes to the default output.
+  with p { text: "Tag"; }
+}
+```
+
+Children placed into an output are evaluated where they are written, so they
+can use the variables of the place they were written in.
+
+## Conditions and Loops
+
+`with` (and top level `layout`) accepts `in`, `for` and `if` modifiers.
+
+```nekomaid
+var status-effects = [];
+var god-mode = false;
+
+def effect {
+  input name = "Unknown Effect";
+  input color = #00AA33;
+
+  layout p {
+    text: $name;
+    color: $color;
+  }
+}
+
+layout div {
+  // One element per item. The `if` is checked for each item.
+  with effect
+      for local e of $status-effects
+      if not $god-mode {
+    name: $e.name;
+  }
+
+  with effect
+      if $god-mode {
+    name: "God Mode";
+    color: white;
+  }
+
+  // Ranges work too.
+  with p for local i of 0..3 {
+    text: "Row " + $i;
+  }
+}
+```
+
+Loops update in place: when the list changes, existing elements are reused
+and only the items that changed are re-evaluated. Elements are added or
+removed at the end of the list.
+
+## Native Widgets
+
+| Widget       | Description                                                                             |
+| ------------ | --------------------------------------------------------------------------------------- |
+| `div`        | A container.                                                                            |
+| `p`          | A block of text.                                                                        |
+| `span`       | A text span. Must be a child of a `p`.                                                  |
+| `img`        | An image.                                                                               |
+| `button`     | A clickable container.                                                                  |
+| `slider`     | A horizontal slider. `$value` is a number between `min` and `max`.                      |
+| `text-input` | A single line text field. `$value` is the text.                                         |
+| `checkbox`   | A toggle. `$value` is a boolean.                                                        |
+
+`slider`, `text-input` and `checkbox` expose their current state as the
+`$value` variable inside their body and children. Setting the `value`
+property changes it from the outside (for example, from a global variable),
+and the user can change it through interaction.
+
+```nekomaid
+layout slider {
+  min: 0;
+  max: 100;
+  step: 1;
+  value: $volume;
+
+  with p { text: $value; }
+}
+
+layout checkbox {
+  class checked if $value;
+}
+```
+
+## Events
+
+Events are values sent between the engine and the UI. They can be any type.
+
+### Emitting events from the UI
+
+`emit <value> on <interaction> [if <condition>];` sends an event when the
+user interacts with an interactive element (`button`, `slider`, `text-input`,
+`checkbox`). Disabled elements do not emit events.
+
+```nekomaid
+layout button {
+  emit "button pressed" on down;
+}
+
+layout slider {
+  emit "selected " + $value on changed;
+}
+```
+
+| Interaction | When                                                    |
+| ----------- | ------------------------------------------------------- |
+| `down`      | The pointer was pressed on the element.                 |
+| `up`        | The pointer was released after pressing the element.    |
+| `click`     | The pointer was pressed and released over the element.  |
+| `hover`     | The pointer entered the element.                        |
+| `leave`     | The pointer left the element.                           |
+| `changed`   | The user changed the element's `$value`.                |
+| `submit`    | Enter was pressed in a text input.                      |
+| `focus`     | The element gained keyboard focus.                      |
+| `blur`      | The element lost keyboard focus.                        |
+
+Emitted events are sent to the engine as `NekoEvent` messages, and also
+trigger the UI's own `on event` blocks.
+
+### Receiving events
+
+The engine can emit events to the UI with `NekoUITree::emit`. They trigger
+`on event` blocks:
+
+```nekomaid
+layout p {
+  on event local e
+      if starts_with($e, "found") {
+    text: $e;
+    play fade-in;
+  }
+}
+```
+
+## Triggers
+
+`on` blocks run actions when something happens.
+
+```nekomaid
+on <trigger> [local <name>] [if <condition>] {
+  <property>: <value>;
+  play <animation> [for <time>] [at <speed>] [loop <count>] [then play ...];
+  emit <value> [if <condition>];
+}
+```
+
+| Trigger              | Fires when                                     | `local` value         |
+| -------------------- | ---------------------------------------------- | --------------------- |
+| `load`               | The element is created.                        | `null`                |
+| `event`              | An event is emitted.                           | The event             |
+| `class-added(name)`  | The class is added to the element.             | The class name        |
+| `class-removed(name)`| The class is removed from the element.         | The class name        |
+| `changed(expr)`      | The value of the expression changes. Also `change(expr)`. | The new value |
+| `push(expr)`         | The list gets longer.                          | The last item         |
+
+Property assignments inside an `on` block are evaluated once when the trigger
+fires, and override the element's fields until they are set again.
+
+```nekomaid
+layout div {
+  on load {
+    play idle;
+  }
+
+  on change($star) if $star {
+    play rainbow;
+  }
+
+  on change($star) if not $star {
+    play idle;
+  }
+}
+```
+
+## Animations
+
+```nekomaid
+layout div {
+  on load {
+    play spin
+      for 1.5s
+      then play none;
+  }
+}
+
+animation spin {
+  time: 0.25s;     // The duration of one cycle. Default: 1s.
+  loop: true;      // Default: false.
+  ease: linear;    // linear, ease-in, ease-out or ease-in-out.
+
+  keyframes {
+    0 {
+      rotation: 0;
+    }
+    1 {
+      rotation: 360;
+    }
+  }
+}
+```
+
+Keyframe positions are plain numbers or percentages. Plain numbers can use
+any scale: they are normalized so the smallest is the start of the animation
+and the largest is the end, so `0, 5, 10` is the same as `0, 0.5, 1`.
+Percentages are used as-is and must be between `0%` and `100%`, so
+`50%, 100%` holds the first value for the first half of the animation.
+Keyframes may be written in any order. Numbers, pixels,
+percentages and colors are interpolated; other values switch at the keyframe.
+Animated values override every other source of a property.
+
+`play <name>` replaces the element's current animation, and `play none`
+stops animating and restores the element's normal property values. The
+options can be given in any order:
+
+- `for <time>` plays for a number of real (wall clock) seconds, then moves
+  on to `then`.
+- `at <speed>` multiplies the animation's speed: `at 2` is twice as fast and
+  `at 0.5` half as fast. It does not change how long `for` lasts.
+- `loop <count>` plays exactly that many cycles, even if the animation does
+  not normally loop.
+
+How long an animation plays before `then`:
+
+| Animation            | With `for`                                        | Without `for`                          |
+| -------------------- | ------------------------------------------------- | -------------------------------------- |
+| Looping              | Plays as many cycles as fit in the time.          | Plays forever and never reaches `then`. |
+| Not looping          | Plays once, then holds its last frame until the time runs out. | Plays once.                |
+| With `loop <count>`  | Plays its cycles, then holds its last frame until the time runs out. | Plays its cycles.   |
+
+An animation with nothing after it holds its last frame once it ends.
+
+```nekomaid
+play spinner for 1.5s at 1.5;
+play fade-in at 0.5 then play pulse;
+play pulse loop 2 then play idle;
+```
+
+## Imports
+
+```nekomaid
+import "theme";              // loads theme.neko_ui next to this file
+import "widgets/buttons.neko_ui";
+```
+
+Imports bring in the global variables, styles, widgets and animations of
+another file, as if they were written where the `import` is. Layouts of the
+imported file are not drawn. When an imported file changes, files importing
+it are reloaded.
+
+## Properties
+
+Lengths accept pixels (`10px` or `10`), percentages (`50%`) and `auto`.
+
+**Layout:** `display` (flex, grid, block, none), `box-sizing`,
+`position-type` (relative, absolute), `overflow`, `overflow-x`, `overflow-y`
+(visible, clip, hidden, scroll), `scrollbar-width`, `overflow-clip-margin`,
+`overflow-clip-margin-box`, `left`, `top`, `right`, `bottom`, `width`,
+`height`, `min-width`, `min-height`, `max-width`, `max-height`,
+`aspect-ratio`, `z-index`, `visibility` (visible, hidden, inherited).
+
+**Spacing:** `margin`, `padding` and `border-thickness`, plus their `-top`,
+`-left`, `-right` and `-bottom` variants. `gap`, `row-gap`, `column-gap`.
+
+**Flex and grid:** `flex-direction`, `flex-wrap`, `flex-grow`,
+`flex-shrink`, `flex-basis`, `align-items`, `justify-items`, `align-self`,
+`justify-self`, `align-content`, `justify-content`, `grid-auto-flow`.
+
+**Colors and borders:** `background-color`, `border-color` (and `-top`,
+`-left`, `-right`, `-bottom`), `border-radius` (and `-top-left`,
+`-top-right`, `-bottom-left`, `-bottom-right`), `opacity` (0 to 1; multiplies
+the element's own colors and is not inherited by children).
+
+**Transform:** `rotation` (degrees), `scale`, `scale-x`, `scale-y`,
+`translate-x`, `translate-y`.
+
+**Text (`p`, `span`, `text-input`):** `text`, `color`, `font` (an asset
+path), `font-size`, `line-height`, `font-smoothing` (none, antialiased),
+`justify` (left, right, center, justified), `line-break` (word, char,
+word-or-char, nowrap).
+
+**Images (`img`):** `src`, `tint`, `flip-x`, `flip-y`, `mode` (auto,
+stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
+`-bottom`), `center-scale-mode`, `center-scale-stretch`, `sides-scale-mode`,
+`sides-scale-stretch`, `max-corner-scale`, `tile-x`, `tile-y`,
+`stretch-value`.
+
+**Interactive widgets:** `disabled`, `value`, `min`, `max`, `step`
+(sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
+`placeholder`, `placeholder-color`, `max-length` (text inputs).
+
+## Functions
+
+| Function | Description |
+| -------- | ----------- |
+| `len(x)` | Length of a string, list or dict. |
+| `str(x)`, `num(x)`, `type(x)` | Convert to a string or number, or get the type name. |
+| `default(x, fallback)` | `fallback` if `x` is null. |
+| `upper(s)`, `lower(s)`, `trim(s)` | String case and whitespace. |
+| `starts_with(s, p)`, `ends_with(s, p)`, `contains(x, item)` | Searching strings, lists and dict keys. |
+| `replace(s, from, to)`, `split(s, sep)`, `join(list, sep)` | String manipulation. |
+| `slice(x, start, end)`, `reverse(x)` | Sub-lists and sub-strings. |
+| `keys(d)`, `values(d)` | Dict contents. |
+| `fixed(n, digits)` | Formats a number with a fixed number of decimals. |
+| `min(...)`, `max(...)`, `clamp(x, lo, hi)`, `abs`, `floor`, `ceil`, `round`, `sqrt` | Math. Units are kept. |
+| `sin(deg)`, `cos(deg)`, `lerp(a, b, t)` | More math. |
+| `px(n)`, `percent(n)` | Unit conversion. |
+| `rgb(r, g, b)`, `rgba(r, g, b, a)`, `hsl(h, s, l)`, `hsla(h, s, l, a)` | Colors. `r`, `g`, `b` are 0-255, `a`, `s`, `l` are 0-1. |
+| `alpha(color, a)`, `mix(a, b, t)` | Color manipulation. |
+
+## Using NekoMaid from Rust
+
+```rust
+use bevy::prelude::*;
+use neko_maid::prelude::*;
+
+fn main() {
+    App::new()
+        .add_plugins(DefaultPlugins)
+        .add_plugins(NekoMaidPlugin)
+        .add_systems(Startup, setup)
+        .add_systems(Update, (update_ui, read_events.after(neko_maid::NekoMaidSystems)))
+        .run();
+}
+
+fn setup(asset_server: Res<AssetServer>, mut commands: Commands) {
+    commands.spawn(Camera2d);
+    commands.spawn(NekoUITree::new(asset_server.load("menu.neko_ui")).with_var("scale", 1.0));
+}
+
+fn update_ui(mut trees: Query<&mut NekoUITree>, time: Res<Time>) {
+    for mut tree in &mut trees {
+        // Cheap: only what depends on `$time` is updated.
+        tree.set_var("time", time.elapsed_secs());
+    }
+}
+
+fn read_events(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoUITree>) {
+    for event in events.read() {
+        info!("The UI said {}", event.value);
+        if let Ok(mut tree) = trees.get_mut(event.tree) {
+            tree.emit("found the event!"); // triggers `on event` in the UI
+        }
+    }
+}
+```
+
+`Value` converts from numbers, strings, booleans, colors and vectors, and
+`Value::list`, `Value::dict`, `Value::px` and `Value::percent` build the rest.
+`NekoUITree::push_var` appends to a list variable, firing `on push` triggers.
+
+### Performance
+
+NekoMaid compiles each file into a dependency graph. Variable references are
+resolved when the file loads, constant expressions are pre-computed, and
+styles are indexed by widget name. At runtime, changing a variable only
+re-evaluates the expressions that depend on it, in dependency order, and
+stops wherever a value did not actually change. Only the Bevy components of
+properties that changed are written. Setting a variable to its current value
+costs nothing, and events only visit elements with `on event` blocks.

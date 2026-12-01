@@ -21,19 +21,106 @@
 
 **Please note that this library is still in Alpha. Expect inconsistent API changes and delayed releases as the library continues to work towards a more stable state.**
 
-`NekoMaid` is a bevy plugin designed to aid in high-level creation and modification of UI layouts for Bevy. This project seeks to replace the default, static nature of the Bevy UI framework, and takes advantages of hot-reloading to make the creation of UI easier.
+`NekoMaid` is a Bevy plugin for building UI from hot-reloadable `.neko_ui`
+files. The engine supplies raw data through variables and events, and the
+`.neko_ui` files turn that data into visuals, keeping UI design out of the
+game code.
 
-This project also adds several high-level widgets to make getting started with complex pages, such as settings menus, faster.
+```nekomaid
+var status-effects = [];
+var god-mode = false;
+
+style p {
+  font-size: 20px;
+}
+
+def effect {
+  input name = "Unknown Effect";
+  input color = #00AA33;
+
+  layout p {
+    text: $name;
+    color: $color;
+  }
+}
+
+layout div {
+  width: 50%;
+  margin: auto;
+
+  with effect
+      for local e of $status-effects
+      if not $god-mode {
+    name: $e.name;
+  }
+
+  with button {
+    emit "toggle god mode" on click;
+    with p { text: if $god-mode then "Mortal" else "God Mode"; }
+  }
+}
+```
+
+```rust
+use bevy::prelude::*;
+use neko_maid::prelude::*;
+
+fn setup(asset_server: Res<AssetServer>, mut commands: Commands) {
+    commands.spawn(Camera2d);
+    commands.spawn(NekoUITree::new(asset_server.load("status.neko_ui")));
+}
+
+fn on_ui_event(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoUITree>) {
+    for event in events.read() {
+        let mut tree = trees.get_mut(event.tree).unwrap();
+        let god_mode = tree.get_var("god-mode").is_some_and(Value::truthy);
+        tree.set_var("god-mode", !god_mode);
+    }
+}
+```
+
+See [docs/Syntax.md](docs/Syntax.md) for the full language reference, and the
+[examples](examples) folder for runnable examples:
+
+```bash
+cargo run --example hello
+cargo run --example menu
+cargo run --example status_effects
+cargo run --example animations
+cargo run --example inputs
+cargo run --example board
+cargo run --example slots
+cargo run --example stress
+```
+
+### Features
+
+- Layouts, nested elements and global style guides with class selectors.
+- Global variables set from the engine, plus local variables and
+  expressions with lists, dicts, math, conditions and builtin functions.
+- Reusable widgets with inputs and named outputs.
+- `if` conditions and `for` loops on elements, conditional classes and
+  conditional styles.
+- Native widgets: `div`, `p`, `span`, `img`, `button`, `slider`,
+  `text-input` and `checkbox`.
+- Events in both directions: `emit` sends events to the engine, and `on
+  event` reacts to events from the engine or the UI.
+- Keyframe animations started by triggers (`load`, `event`, `changed`,
+  `push`, `class-added`, `class-removed`).
+- Hot reloading, including imported files. Variables set by the engine are
+  kept across reloads.
+- Fast updates: files are compiled into a dependency graph, so changing a
+  variable only re-evaluates what depends on it.
 
 ### Goals
 
 #### Primary Goals
 
-- [ ] Load UI Layouts from File
-- [ ] Load UI Style Guides from File
-- [ ] Hot-Reloading
-- [ ] Custom Widget Support
-- [ ] Global Theme
+- [x] Load UI Layouts from File
+- [x] Load UI Style Guides from File
+- [x] Hot-Reloading
+- [x] Custom Widget Support
+- [x] Global Theme
 
 #### Secondary Goals
 
@@ -41,10 +128,10 @@ This project also adds several high-level widgets to make getting started with c
 
 #### Widgets
 
-- [ ] Checkbox
+- [x] Checkbox
 - [ ] Selector
-- [ ] Slider
-- [ ] Text Input
+- [x] Slider
+- [x] Text Input
 - [ ] Text Area
 - [ ] Progress Bar
 - [ ] Spinner
