@@ -192,6 +192,8 @@ pub(crate) enum TriggerKind {
     Push(ExprSrc),
     /// `on animation-end[(name)]`
     AnimationEnd(Option<u32>),
+    /// `on animation-stop[(name)]`
+    AnimationStop(Option<u32>),
     /// `on property-changed(name)`: the shown value changed.
     PropertyChanged(PropId),
     /// `on target-changed(name)`: the target changed.
@@ -1322,29 +1324,39 @@ impl Compiler {
                     }
                 }
             }
-            "animation-end" => match t.arg.as_ref().map(|a| &a.kind) {
-                None => TriggerKind::AnimationEnd(None),
-                Some(ExprKind::Lit(Value::String(name))) => match self.animations.get(&**name) {
-                    Some(a) => TriggerKind::AnimationEnd(Some(*a)),
-                    None => {
+            kind @ ("animation-end" | "animation-stop") => {
+                let anim = match t.arg.as_ref().map(|a| &a.kind) {
+                    None => None,
+                    Some(ExprKind::Lit(Value::String(name))) => {
+                        match self.animations.get(&**name) {
+                            Some(a) => Some(*a),
+                            None => {
+                                return Err(NekoError::new(
+                                    t.arg.as_ref().unwrap().span,
+                                    format!("unknown animation `{name}`"),
+                                ));
+                            }
+                        }
+                    }
+                    Some(_) => {
                         return Err(NekoError::new(
-                            t.arg.as_ref().unwrap().span,
-                            format!("unknown animation `{name}`"),
+                            t.kind.span,
+                            format!(
+                                "`{kind}` expects an animation name, such as `{kind}(fade-in)`"
+                            ),
                         ));
                     }
-                },
-                Some(_) => {
-                    return Err(NekoError::new(
-                        t.kind.span,
-                        "`animation-end` expects an animation name, such as `animation-end(fade-in)`",
-                    ));
+                };
+                match kind {
+                    "animation-end" => TriggerKind::AnimationEnd(anim),
+                    _ => TriggerKind::AnimationStop(anim),
                 }
-            },
+            }
             other => {
                 return Err(NekoError::new(
                     t.kind.span,
                     format!(
-                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, property-changed or target-changed"
+                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, animation-stop, property-changed or target-changed"
                     ),
                 ));
             }

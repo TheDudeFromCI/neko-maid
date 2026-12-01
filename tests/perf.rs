@@ -112,4 +112,43 @@ layout div {
     let t = Instant::now();
     let (_app, _tree) = app_with(STRESS, &[]);
     println!("build 2000 widgets (6000 entities): {:?}", t.elapsed());
+
+    // Every frame is busy here, so the idle frame is the interesting number.
+    let (mut app, tree) = app_with(
+        r#"
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+animation pulse { time: 0.5s; loop: true; keyframes { 0 { scale: 1; } 0.5 { scale: 1.2; } 1 { scale: 1; } } }
+layout div {
+  with div for local i of 0..2000 { width: 4px; height: 4px; on load { play spin and play pulse; } }
+}
+"#,
+        &[],
+    );
+    bench(
+        "2000 elements x 2 looping animations",
+        &mut app,
+        tree,
+        |_, _| {},
+    );
+
+    let (mut app, tree) = app_with(
+        r#"
+var w = 0;
+animation settle { time: 0.5s; keyframes { 0 { width: current; } 1 { width: target; } } }
+layout div {
+  with div for local i of 0..2000 {
+    height: 4px;
+    width: $w * 1px target;
+    on target-changed(width) { play settle continue; }
+  }
+}
+"#,
+        &[],
+    );
+    bench(
+        "2000 target bars, target changing every frame",
+        &mut app,
+        tree,
+        |t, i| t.set_var("w", i as f32),
+    );
 }

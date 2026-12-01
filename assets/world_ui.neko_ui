@@ -8,7 +8,6 @@ var name = "Unknown";
 var title = "";
 var level = 1;
 var hp = 100;
-var hp-trail = 100;
 var max-hp = 100;
 var mp = 50;
 var max-mp = 50;
@@ -144,6 +143,20 @@ animation sheen {
   }
 }
 
+// The "damage taken" bar: holds where it was for a moment, then slides to
+// the bar's target. `target` is read on every frame, so it lands on the
+// latest health even while health regenerates.
+animation trail {
+  time: 0.8s;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { width: current; }
+    40% { width: current; }
+    100% { width: target; }
+  }
+}
+
 // The damage numbers.
 animation damage-hidden {
   keyframes {
@@ -197,7 +210,7 @@ def gem {
 def bar {
   input label = "HP";
   input value = 1;
-  input trail = 1;
+  input trailing = true;
   input color = #c03030;
   input trail-color = #f0c050;
   input text = "";
@@ -222,11 +235,15 @@ def bar {
       border-color: #4a3818;
       border-radius: 6px;
 
-      with div {
+      // Only animations move this bar: its width is just a target. Changes
+      // start the `trail` animation, unless it is already running.
+      with div if $trailing {
         position-type: absolute;
         height: 100%;
-        width: percent(clamp($trail, 0, 1) * 100);
+        width: percent(clamp($value, 0, 1) * 100) target;
         background-color: $trail-color;
+
+        on target-changed(width) { play trail continue; }
       }
 
       with div {
@@ -307,7 +324,6 @@ layout div {
       with bar {
         label: "HP";
         value: $hp / $max-hp;
-        trail: $hp-trail / $max-hp;
         color: if $hp / $max-hp < 0.3 then #e04020 else #c02838;
         text: round($hp) + " / " + $max-hp;
       }
@@ -315,7 +331,7 @@ layout div {
       with bar {
         label: "MP";
         value: $mp / $max-mp;
-        trail: $mp / $max-mp;
+        trailing: false;
         color: #3070d8;
         text: round($mp) + " / " + $max-mp;
       }

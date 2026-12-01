@@ -547,6 +547,7 @@ on <trigger> [local <name>] [if <condition>] {
 | `changed(expr)`      | The value of the expression changes. Also `change(expr)`. | The new value |
 | `push(expr)`         | The list gets longer.                          | The last item         |
 | `animation-end`      | An animation of the element ends. Also `animation-end(name)` for one animation. | The animation name |
+| `animation-stop`     | An animation of the element stops for any reason: it ends, or it is stopped by `play none` or by being played again. Also `animation-stop(name)`. | The animation name |
 | `property-changed(name)` | The property's shown value changes, including by animations. | The new value |
 | `target-changed(name)` | The property's [target](#targets) changes. Animations do not change targets. | The new target |
 
@@ -632,8 +633,10 @@ The options of `play` can be given in any order:
   `at 0.5` half as fast. It does not change how long `for` lasts.
 - `loop <count>` plays exactly that many cycles, even if the animation does
   not normally loop.
-- `continue` does nothing if the animation is already running, instead of
-  restarting it. A finished animation that holds its last frame starts again.
+- `continue` leaves the animation alone if it is already running, instead
+  of restarting it. A `then` chain written with it replaces the running
+  animation's chain; without one, the running animation keeps its own. A
+  finished animation that holds its last frame starts again.
 
 How long an animation plays before `then`:
 
@@ -683,8 +686,13 @@ animation attack {
 `on animation-end` runs when an animation of the element ends: when it
 finishes its cycles, or when its `for` time runs out. It does not run for
 looping animations without `for` or `loop`, or for animations that are
-replaced by another `play`. Use `animation-end(name)` to react to a single
-animation; `local` gives the name of the animation that ended.
+stopped early. Use `animation-end(name)` to react to a single animation;
+`local` gives the name of the animation that ended.
+
+`on animation-stop` runs whenever an animation stops for any reason: when it
+ends (right after `animation-end`), when `play none` stops it, or when playing
+it again restarts it. It runs once per run; an animation that ended and holds
+its last frame does not stop again later.
 
 ```nekomaid
 layout div {

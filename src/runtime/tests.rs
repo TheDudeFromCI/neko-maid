@@ -1131,3 +1131,71 @@ layout div { on load { play wobble; } on property-changed(width) { play wobble; 
     r.update(0.1);
     let _ = elems(&r);
 }
+
+#[test]
+fn animation_stop_fires_for_every_reason() {
+    let mut r = rt(r#"
+animation a { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+layout div {
+  on event local e if $e == "a" { play a; }
+  on event local e if $e == "spin" { play spin; }
+  on event local e if $e == "none" { play none; }
+  on animation-stop local n { emit "stop " + $n; }
+  on animation-end local n { emit "end " + $n; }
+  on animation-stop(spin) { emit "spin stopped"; }
+}
+"#);
+    let send = |r: &mut Runtime, e: &str, dt: f32| {
+        r.emit(Value::from(e));
+        r.update(dt);
+        outgoing(r)
+            .into_iter()
+            .filter(|v| !v.to_display_string().starts_with(e))
+            .collect::<Vec<_>>()
+    };
+
+    // Running to the end fires both, once.
+    assert_eq!(send(&mut r, "a", 0.0), Vec::<Value>::new());
+    r.update(1.0);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("end a"), Value::from("stop a")]
+    );
+    r.update(1.0);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // Restarting a running animation stops the old run.
+    send(&mut r, "a", 0.5);
+    assert_eq!(send(&mut r, "a", 0.0), vec![Value::from("stop a")]);
+
+    // `play none` stops everything still running, but not finished
+    // animations, which already stopped.
+    send(&mut r, "spin", 0.0);
+    r.update(1.0);
+    outgoing(&mut r);
+    assert_eq!(
+        send(&mut r, "none", 0.0),
+        vec![Value::from("stop spin"), Value::from("spin stopped")]
+    );
+}
+
+#[test]
+fn continue_takes_over_the_chain() {
+    let mut r = rt(r#"
+animation a { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+layout div {
+  on load { play a then emit "first"; }
+  on event local e if $e == "keep" { play a continue; }
+  on event local e if $e == "swap" { play a continue then emit "second"; }
+}
+"#);
+    r.emit(Value::from("keep"));
+    r.update(0.25);
+    r.emit(Value::from("swap"));
+    r.update(0.25);
+    outgoing(&mut r);
+    r.update(0.5);
+    // Not restarted, and the latest chain replaced the first one.
+    assert_eq!(outgoing(&mut r), vec![Value::from("second")]);
+}

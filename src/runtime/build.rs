@@ -599,7 +599,8 @@ impl Runtime {
                 }
                 TriggerKind::ClassAdded(_)
                 | TriggerKind::ClassRemoved(_)
-                | TriggerKind::AnimationEnd(_) => {}
+                | TriggerKind::AnimationEnd(_)
+                | TriggerKind::AnimationStop(_) => {}
             }
         }
 

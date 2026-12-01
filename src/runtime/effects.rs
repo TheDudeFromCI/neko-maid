@@ -150,21 +150,29 @@ impl Runtime {
         self.pending_events.push_back(value);
     }
 
-    /// Fires the `animation-end` triggers of an element.
-    fn fire_anim_end(&mut self, elem: Id, anim: u32) {
+    /// Fires the `animation-stop` triggers of an element, and its
+    /// `animation-end` triggers if the animation ran to its end.
+    fn fire_anim_stop(&mut self, elem: Id, anim: u32, ended: bool) {
         let Some(e) = self.elems.get(elem) else {
             return;
         };
-        let fire: SmallVec<[u16; 2]> = e
-            .triggers
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| match t.tpl.kind {
-                TriggerKind::AnimationEnd(a) => a.is_none_or(|a| a == anim),
-                _ => false,
-            })
-            .map(|(i, _)| i as u16)
-            .collect();
+        // `animation-end` triggers run before `animation-stop` triggers.
+        let matching = |stop: bool| {
+            e.triggers
+                .iter()
+                .enumerate()
+                .filter(move |(_, t)| match t.tpl.kind {
+                    TriggerKind::AnimationEnd(a) => !stop && a.is_none_or(|a| a == anim),
+                    TriggerKind::AnimationStop(a) => stop && a.is_none_or(|a| a == anim),
+                    _ => false,
+                })
+                .map(|(i, _)| i as u16)
+        };
+        let mut fire: SmallVec<[u16; 2]> = SmallVec::new();
+        if ended {
+            fire.extend(matching(false));
+        }
+        fire.extend(matching(true));
         let name = Value::String(self.program.animations[anim as usize].name.clone());
         for t in fire {
             self.fire_trigger(elem, t, name.clone());
@@ -332,23 +340,44 @@ impl Runtime {
         let Some(e) = self.elems.get(elem) else {
             return;
         };
-        // `continue` leaves a running animation alone. Its own `then` chain
-        // still runs when it ends.
+        // `continue` leaves a running animation alone. A `then` chain given
+        // with it replaces the running animation's chain.
         if cont
             && anim.is_some()
-            && e.tracks
-                .iter()
-                .any(|t| t.anim == anim && (!t.finished || t.limit.is_some()))
+            && let Some(i) = e.tracks.iter().position(|t| t.anim == anim && !t.finished)
         {
+            if !queue.is_empty() {
+                self.elems[elem].tracks[i].queue = queue;
+            }
             return;
         }
+        // Tracks stopped before reaching their end. Finished tracks already
+        // fired their triggers.
+        let stopped = |t: &AnimState, replaced: Option<u32>| {
+            !t.finished && t.anim.is_some() && (replaced.is_none() || t.anim == replaced)
+        };
         if anim.is_none() {
+            let gone: SmallVec<[u32; 2]> = e
+                .tracks
+                .iter()
+                .filter(|t| stopped(t, None))
+                .filter_map(|t| t.anim)
+                .collect();
             self.elems[elem].tracks.clear();
             if limit.is_none() {
                 self.update_anim_values(elem);
+                for a in gone {
+                    self.fire_anim_stop(elem, a, false);
+                }
                 if let Some((next, rest)) = self.next_play(elem, queue) {
                     self.start_group(elem, next, rest);
                 }
+                return;
+            }
+            for a in gone {
+                self.fire_anim_stop(elem, a, false);
+            }
+            if !self.elems.contains(elem) {
                 return;
             }
         }
@@ -400,13 +429,25 @@ impl Runtime {
                 state.keyframes.push((*pos, vals));
             }
             state.inherit = tpl.inherit.clone();
-            self.elems[elem].tracks.retain(|t| t.anim != Some(a));
         }
+        // Playing an animation again restarts it on the newest track.
+        let restarted = match anim {
+            Some(a) => {
+                let tracks = &mut self.elems[elem].tracks;
+                let was_running = tracks.iter().any(|t| stopped(t, Some(a)));
+                tracks.retain(|t| t.anim != Some(a));
+                was_running
+            }
+            None => false,
+        };
         self.elems[elem].tracks.push(state);
         self.animating.push(elem);
         self.sample_track(elem, id);
         self.update_anim_values(elem);
         self.keyframe_emits(elem, id);
+        if restarted && let Some(a) = anim {
+            self.fire_anim_stop(elem, a, false);
+        }
     }
 
     /// Evaluates a keyframe value when its track starts. Values that read
@@ -517,7 +558,7 @@ impl Runtime {
                 self.start_group(elem, next, rest);
             }
             if let Some(anim) = anim {
-                self.fire_anim_end(elem, anim);
+                self.fire_anim_stop(elem, anim, true);
             }
             return;
         }
@@ -547,7 +588,7 @@ impl Runtime {
                 }
                 self.start_group(elem, next, rest);
             }
-            self.fire_anim_end(elem, anim);
+            self.fire_anim_stop(elem, anim, true);
         }
     }
 
