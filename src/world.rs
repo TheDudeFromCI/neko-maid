@@ -179,6 +179,7 @@ pub(crate) fn position_trees(
         &mut UiTransform,
         &mut Visibility,
         &mut ZIndex,
+        &ComputedNode,
     )>,
     cameras: Query<(Entity, &Camera), With<Camera3d>>,
     all_cameras: Query<&Camera>,
@@ -194,7 +195,9 @@ pub(crate) fn position_trees(
         .max_by_key(|(_, c)| c.order)
         .map(|(e, _)| e);
 
-    for (entity, tree, mut node, mut ui_transform, mut visibility, mut z_index) in &mut trees {
+    for (entity, tree, mut node, mut ui_transform, mut visibility, mut z_index, computed) in
+        &mut trees
+    {
         if let Neko3dAnchor::Entity(target) = tree.anchor
             && !entities.contains(target)
         {
@@ -231,19 +234,30 @@ pub(crate) fn position_trees(
         };
         visibility.set_if_neq(Visibility::Inherited);
 
-        if node.position_type != PositionType::Absolute
-            || node.left != Val::Px(pos.x)
-            || node.top != Val::Px(pos.y)
-        {
+        // UI layout rounds positions to whole physical pixels, which would
+        // make the UI jitter as it moves. Place the node on the pixel at or
+        // before the anchor, and move it the rest of the way with
+        // `UiTransform`, which is not rounded.
+        let logical_per_physical = computed.inverse_scale_factor;
+        let physical = pos / logical_per_physical;
+        let whole = physical.floor() * logical_per_physical;
+        let fraction = pos - whole;
+        let (left, top) = (Val::Px(whole.x), Val::Px(whole.y));
+        if node.position_type != PositionType::Absolute || node.left != left || node.top != top {
             node.position_type = PositionType::Absolute;
-            node.left = Val::Px(pos.x);
-            node.top = Val::Px(pos.y);
+            node.left = left;
+            node.top = top;
         }
 
         // The node's top left corner is at the anchor. `UiTransform` scales
         // around the node's center, so move the pivot back onto the anchor.
-        // Percentages are relative to the node's size.
-        let shift = -100.0 * (0.5 + scale * (tree.pivot - 0.5));
+        // Percentages are relative to the node's size, so the pivot is exact
+        // even when the size changes this frame. The sub-pixel fraction uses
+        // last frame's size, which is off by a negligible amount if the size
+        // changed.
+        let size = computed.size * logical_per_physical;
+        let fraction = Vec2::select(size.cmpgt(Vec2::ZERO), fraction / size, Vec2::ZERO);
+        let shift = -100.0 * (0.5 + scale * (tree.pivot - 0.5) - fraction);
         ui_transform.set_if_neq(UiTransform {
             translation: Val2::percent(shift.x, shift.y),
             scale: Vec2::splat(scale),
