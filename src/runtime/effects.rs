@@ -3,7 +3,7 @@
 use super::arena::Id;
 use super::*;
 use crate::compile::expr::interpolate;
-use crate::compile::{ActionTpl, TriggerKind};
+use crate::compile::{ActionTpl, ThenTpl, TriggerKind};
 
 impl Runtime {
     /// Returns whether the target of an effect still exists.
@@ -99,7 +99,7 @@ impl Runtime {
         let entity = self.elems[elem].entity;
         for a in &t.tpl.actions {
             match a {
-                ActionTpl::Set(p, src) => {
+                ActionTpl::Set(p, src, inherit) => {
                     let v = self.eval_in(src, t.frame, argb);
                     let Some(e) = self.elems.get_mut(elem) else {
                         return;
@@ -108,24 +108,85 @@ impl Runtime {
                         Some(o) => o.1 = v,
                         None => e.overrides.push((*p, v)),
                     }
+                    e.inherit_overrides.retain(|q| q != p);
+                    if *inherit {
+                        e.inherit_overrides.push(*p);
+                    }
                     self.mark_prop_dirty(elem, *p);
                 }
                 ActionTpl::Play(play) => self.start_play(elem, play, t.frame, argb),
                 ActionTpl::Emit(src, cond) => {
-                    if let Some(c) = cond
-                        && !self.eval_in(c, t.frame, argb).truthy()
-                    {
-                        continue;
-                    }
-                    let value = self.eval_in(src, t.frame, argb);
-                    self.outgoing.push(OutgoingEvent {
-                        entity,
-                        value: value.clone(),
-                    });
-                    self.pending_events.push_back(value);
+                    self.emit_from(entity, src, cond.as_ref(), t.frame, argb);
                 }
             }
         }
+    }
+
+    /// Evaluates and emits an event from an element, if its condition holds.
+    fn emit_from(
+        &mut self,
+        entity: Option<Entity>,
+        value: &ExprSrc,
+        cond: Option<&ExprSrc>,
+        frame: Id,
+        arg: Option<(u32, &Value)>,
+    ) {
+        if let Some(c) = cond
+            && !self.eval_in(c, frame, arg).truthy()
+        {
+            return;
+        }
+        let value = self.eval_in(value, frame, arg);
+        self.outgoing.push(OutgoingEvent {
+            entity,
+            value: value.clone(),
+        });
+        self.pending_events.push_back(value);
+    }
+
+    /// Fires the `animation-end` triggers of an element.
+    fn fire_anim_end(&mut self, elem: Id, anim: u32) {
+        let Some(e) = self.elems.get(elem) else {
+            return;
+        };
+        let fire: SmallVec<[u16; 2]> = e
+            .triggers
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| match t.tpl.kind {
+                TriggerKind::AnimationEnd(a) => a.is_none_or(|a| a == anim),
+                _ => false,
+            })
+            .map(|(i, _)| i as u16)
+            .collect();
+        let name = Value::String(self.program.animations[anim as usize].name.clone());
+        for t in fire {
+            self.fire_trigger(elem, t, name.clone());
+        }
+    }
+
+    /// Runs the next steps of a `play ... then ...` chain: emits run at once
+    /// and the next animation starts. Returns whether an animation started.
+    fn continue_chain(&mut self, elem: Id, mut queue: VecDeque<ChainStep>) -> bool {
+        while let Some(step) = queue.pop_front() {
+            match step {
+                ChainStep::Play(p) => {
+                    self.begin_anim(elem, p, queue);
+                    return true;
+                }
+                ChainStep::Emit {
+                    value,
+                    cond,
+                    frame,
+                    arg,
+                } => {
+                    let entity = self.elems.get(elem).and_then(|e| e.entity);
+                    let arg = arg.as_ref().map(|(f, v)| (*f, v));
+                    self.emit_from(entity, &value, cond.as_ref(), frame, arg);
+                }
+            }
+        }
+        false
     }
 
     /// Dispatches an event to all `on event` handlers.
@@ -149,7 +210,24 @@ impl Runtime {
     ) {
         let mut queue = VecDeque::new();
         let mut cur = Some(play);
-        while let Some(p) = cur {
+        let mut then: Option<&ThenTpl> = None;
+        loop {
+            let Some(p) = cur.take() else {
+                match then.take() {
+                    None => break,
+                    Some(ThenTpl::Play(p)) => cur = Some(p),
+                    Some(ThenTpl::Emit(value, cond, next)) => {
+                        queue.push_back(ChainStep::Emit {
+                            value: value.clone(),
+                            cond: cond.clone(),
+                            frame,
+                            arg: arg.map(|(f, v)| (f, v.clone())),
+                        });
+                        then = next.as_deref();
+                    }
+                }
+                continue;
+            };
             let limit = p
                 .duration
                 .as_ref()
@@ -182,20 +260,19 @@ impl Runtime {
                 }
                 None => None,
             };
-            queue.push_back(PlayStep {
+            queue.push_back(ChainStep::Play(PlayStep {
                 anim: p.anim,
                 limit,
                 speed,
                 loops,
-            });
-            cur = p.then.as_deref();
+            }));
+            then = p.then.as_deref();
         }
-        let first = queue.pop_front().unwrap();
-        self.begin_anim(elem, first, queue);
+        self.continue_chain(elem, queue);
     }
 
     /// Starts an animation, replacing any running one.
-    fn begin_anim(&mut self, elem: Id, step: PlayStep, queue: VecDeque<PlayStep>) {
+    fn begin_anim(&mut self, elem: Id, step: PlayStep, queue: VecDeque<ChainStep>) {
         let PlayStep {
             anim,
             limit,
@@ -214,10 +291,7 @@ impl Runtime {
 
         if anim.is_none() && limit.is_none() {
             self.elems[elem].anim = None;
-            if let Some(next) = queue.into_iter().next() {
-                let rest = VecDeque::new();
-                self.begin_anim(elem, next, rest);
-            }
+            self.continue_chain(elem, queue);
             return;
         }
 
@@ -236,6 +310,8 @@ impl Runtime {
             limit,
             queue,
             finished: false,
+            inherit: Vec::new(),
+            emit_pos: -1.0,
         };
         if let Some(a) = anim {
             let tpl = &program.animations[a as usize];
@@ -258,10 +334,66 @@ impl Runtime {
                 }
                 state.keyframes.push((*pos, vals));
             }
+            state.inherit = tpl.inherit.clone();
         }
         self.elems[elem].anim = Some(state);
         self.animating.push(elem);
         self.sample_anim(elem);
+        self.keyframe_emits(elem);
+    }
+
+    /// Runs the keyframe emits that the animation passed since the last call.
+    fn keyframe_emits(&mut self, elem: Id) {
+        let program = self.program.clone();
+        let Some(e) = self.elems.get_mut(elem) else {
+            return;
+        };
+        let entity = e.entity;
+        let Some(a) = &mut e.anim else {
+            return;
+        };
+        let Some(id) = a.anim else {
+            return;
+        };
+        let emits = &program.animations[id as usize].emits;
+        if emits.is_empty() {
+            return;
+        }
+        // Positions are counted in eased cycles, so that emits line up with
+        // the keyframes they are written in.
+        let end = match a.cycles {
+            Some(n) => n,
+            None if !a.looping => 1.0,
+            None => f32::INFINITY,
+        };
+        let u = (a.elapsed / a.time).min(end);
+        let cur = u.floor() + ease(a.ease, u.fract());
+        let prev = a.emit_pos;
+        if cur <= prev {
+            return;
+        }
+        a.emit_pos = cur;
+
+        let mut due: Vec<(f32, usize)> = Vec::new();
+        let first = (prev.floor() as i64).max(0);
+        for k in first..=(cur.floor() as i64) {
+            let k = k as f32;
+            if k >= end {
+                break;
+            }
+            for (i, (pos, _, _)) in emits.iter().enumerate() {
+                let at = k + pos;
+                if at > prev && at <= cur && at <= end {
+                    due.push((at, i));
+                }
+            }
+        }
+        due.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let global = self.global_frame;
+        for (_, i) in due {
+            let (_, value, cond) = &emits[i];
+            self.emit_from(entity, value, cond.as_ref(), global, None);
+        }
     }
 
     /// Advances all running animations.
@@ -282,23 +414,27 @@ impl Runtime {
         });
         let mut keep = Vec::with_capacity(list.len());
         for e in list {
-            let a = self.elems[e].anim.as_ref().unwrap();
+            self.keyframe_emits(e);
+            let Some(a) = self.elems.get(e).and_then(|el| el.anim.as_ref()) else {
+                continue;
+            };
             if let Some(limit) = a.limit
                 && a.real >= limit
             {
-                let mut queue = a.queue.clone();
-                match queue.pop_front() {
-                    Some(next) => self.begin_anim(e, next, queue),
-                    None => {
-                        let el = &mut self.elems[e];
-                        el.anim = None;
-                        let old = std::mem::take(&mut el.anim_values);
-                        for (p, _) in old {
-                            self.mark_prop_dirty(e, p);
-                        }
+                let (anim, queue) = (a.anim, a.queue.clone());
+                // `begin_anim` re-registers the element if needed.
+                if !self.continue_chain(e, queue)
+                    && let Some(el) = self.elems.get_mut(e)
+                {
+                    el.anim = None;
+                    let old = std::mem::take(&mut el.anim_values);
+                    for (p, _) in old {
+                        self.mark_prop_dirty(e, p);
                     }
                 }
-                // `begin_anim` re-registers the element if needed.
+                if let Some(anim) = anim {
+                    self.fire_anim_end(e, anim);
+                }
                 continue;
             }
             self.sample_anim(e);
@@ -310,13 +446,15 @@ impl Runtime {
                 None if !a.looping => Some(a.time),
                 None => None,
             };
-            if end.is_some_and(|end| a.elapsed >= end) && a.anim.is_some() && a.limit.is_none() {
+            if end.is_some_and(|end| a.elapsed >= end)
+                && let Some(anim) = a.anim
+                && a.limit.is_none()
+            {
                 // Finished: hold the last frame, or continue with `then`.
                 a.finished = true;
-                let mut queue = a.queue.clone();
-                if let Some(next) = queue.pop_front() {
-                    self.begin_anim(e, next, queue);
-                }
+                let queue = std::mem::take(&mut a.queue);
+                self.continue_chain(e, queue);
+                self.fire_anim_end(e, anim);
                 continue;
             }
             keep.push(e);
@@ -353,12 +491,7 @@ impl Runtime {
             None if a.looping => t.fract(),
             None => t.min(1.0),
         };
-        t = match a.ease {
-            Ease::Linear => t,
-            Ease::In => t * t,
-            Ease::Out => 1.0 - (1.0 - t) * (1.0 - t),
-            Ease::InOut => t * t * (3.0 - 2.0 * t),
-        };
+        t = ease(a.ease, t);
 
         let mut props: Vec<PropId> = Vec::new();
         for (_, kf) in &a.keyframes {
@@ -407,5 +540,15 @@ impl Runtime {
         for p in changed {
             self.mark_prop_dirty(elem, p);
         }
+    }
+}
+
+/// Applies an easing function to a position within a cycle.
+fn ease(ease: Ease, t: f32) -> f32 {
+    match ease {
+        Ease::Linear => t,
+        Ease::In => t * t,
+        Ease::Out => 1.0 - (1.0 - t) * (1.0 - t),
+        Ease::InOut => t * t * (3.0 - 2.0 * t),
     }
 }

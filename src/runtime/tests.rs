@@ -681,3 +681,176 @@ layout div { on load { play grow; } }
     r.update(0.5);
     assert_eq!(get(&r, e, "width"), Value::Pixels(125.0));
 }
+
+fn outgoing(r: &mut Runtime) -> Vec<Value> {
+    std::mem::take(&mut r.outgoing)
+        .into_iter()
+        .map(|e| e.value)
+        .collect()
+}
+
+#[test]
+fn inherited_fields() {
+    let mut r = rt(r#"
+var fade = 0.5;
+layout div {
+  opacity: $fade inherit;
+  color: red;
+  with p { text: "child"; }
+  with div {
+    opacity: 1;
+    with p { text: "grandchild"; }
+  }
+}
+"#);
+    let e = elems(&r);
+    let (root, child, mid, grandchild) = (e[0], e[1], e[2], e[3]);
+    assert_eq!(get(&r, root, "opacity"), Value::Number(0.5));
+    assert_eq!(get(&r, child, "opacity"), Value::Number(0.5));
+    // An element's own value wins, but does not stop the value from reaching
+    // its descendants.
+    assert_eq!(get(&r, mid, "opacity"), Value::Number(1.0));
+    assert_eq!(get(&r, grandchild, "opacity"), Value::Number(0.5));
+    // Properties without `inherit` are not passed down.
+    assert_eq!(get(&r, child, "color"), Value::Null);
+
+    // Changing the value marks the descendants for re-rendering.
+    r.take_dirty();
+    set(&mut r, "fade", 0.25);
+    assert_eq!(get(&r, grandchild, "opacity"), Value::Number(0.25));
+    let dirty = r.take_dirty();
+    for e in [root, child, mid, grandchild] {
+        let props = &dirty.iter().find(|(id, _)| *id == e).expect("dirty").1;
+        assert!(props.contains(&props::OPACITY));
+    }
+}
+
+#[test]
+fn inherited_styles_triggers_and_animations() {
+    let mut r = rt(r#"
+var big = false;
+style div +themed { color: blue inherit; }
+animation fade { time: 1s; keyframes { 0 { opacity: 0 inherit; } 1 { opacity: 1 inherit; } } }
+layout div {
+  class themed;
+  on load { play fade; }
+  on change($big) { font-size: 30px inherit; }
+  with p { text: "a"; }
+  with p if $big { text: "b"; }
+}
+"#);
+    let e = elems(&r);
+    let child = e[1];
+    assert_eq!(get(&r, child, "color"), Value::from("blue"));
+    r.update(0.5);
+    assert_eq!(get(&r, child, "opacity"), Value::Number(0.5));
+    assert_eq!(get(&r, child, "font-size"), Value::Null);
+
+    // Elements created later pick up the inherited values too.
+    r.take_dirty();
+    set(&mut r, "big", true);
+    let b = find_text(&r, "b");
+    assert_eq!(get(&r, child, "font-size"), Value::Pixels(30.0));
+    assert_eq!(get(&r, b, "font-size"), Value::Pixels(30.0));
+    let dirty = r.take_dirty();
+    let props = &dirty.iter().find(|(id, _)| *id == b).expect("dirty").1;
+    assert!(props.contains(&props::OPACITY));
+    assert!(props.contains(&props::FONT_SIZE));
+    assert!(props.contains(&props::COLOR));
+}
+
+#[test]
+fn css_aliases_resolve() {
+    let r = rt("layout div { position: absolute; border-width: 2px; background: red; }");
+    let e = elems(&r)[0];
+    assert_eq!(
+        r.resolve(e, props::POSITION_TYPE),
+        Some(&Value::from("absolute"))
+    );
+    assert_eq!(
+        r.resolve(e, props::BORDER_THICKNESS),
+        Some(&Value::Pixels(2.0))
+    );
+    assert_eq!(
+        r.resolve(e, props::BACKGROUND_COLOR),
+        Some(&Value::from("red"))
+    );
+}
+
+#[test]
+fn animation_end_and_then_emit() {
+    let mut r = rt(r#"
+animation a { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation b { time: 1s; keyframes { 0 { scale: 3; } } }
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } } }
+layout div {
+  on load { play a then emit "a done" then play b then emit "b done"; }
+  on animation-end local name { emit "ended " + $name; }
+  on animation-end(b) { emit "b ended"; }
+}
+layout div {
+  on load { play spin for 1.5s then emit "spun"; }
+  on animation-end { emit "spin ended"; }
+}
+"#);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+    r.update(1.0);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("a done"), Value::from("ended a")]
+    );
+    r.update(0.6);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("spun"), Value::from("spin ended")]
+    );
+    r.update(0.5);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![
+            Value::from("b done"),
+            Value::from("ended b"),
+            Value::from("b ended")
+        ]
+    );
+    // Nothing more once everything has ended.
+    r.update(5.0);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+}
+
+#[test]
+fn keyframe_emits() {
+    let mut r = rt(r#"
+var who = "x";
+animation step {
+  time: 1s;
+  keyframes {
+    0 { emit "start"; }
+    50% { scale: 2; emit "half " + $who; }
+    100% { scale: 1; emit "end"; }
+  }
+}
+animation loop {
+  time: 1s;
+  loop: true;
+  keyframes { 0 { emit "tick"; } 1 { scale: 1; } }
+}
+layout div { on load { play step; } }
+layout div { on load { play loop loop 3; } }
+"#);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("start"), Value::from("tick")]
+    );
+    r.update(0.6);
+    assert_eq!(outgoing(&mut r), vec![Value::from("half x")]);
+    r.update(0.6);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("end"), Value::from("tick")]
+    );
+    // Several cycles in one update still emit once per cycle, and not past
+    // the last cycle.
+    r.update(10.0);
+    assert_eq!(outgoing(&mut r), vec![Value::from("tick")]);
+}

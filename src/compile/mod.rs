@@ -94,6 +94,8 @@ pub(crate) struct ElemTpl {
     pub intrinsic_slot: Option<u16>,
     /// Properties. For widget usages, these are the forwarded properties.
     pub fields: Vec<(PropId, ExprSrc)>,
+    /// The fields marked `inherit`.
+    pub inherit: Vec<PropId>,
     /// Widget input assignments, for widget usages.
     pub inputs: Vec<(u16, ExprSrc)>,
     /// Classes.
@@ -144,6 +146,8 @@ pub(crate) struct StyleTpl {
     /// For each property, the input index if the style targets a custom
     /// widget that has an input with that name.
     pub input_of: Vec<Option<u16>>,
+    /// The properties marked `inherit`.
+    pub inherit: Vec<PropId>,
     /// The targeted custom widget, if any.
     pub widget: Option<u32>,
 }
@@ -151,6 +155,8 @@ pub(crate) struct StyleTpl {
 /// A compiled animation.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AnimTpl {
+    /// The animation name.
+    pub name: Arc<str>,
     /// Cycle duration, in seconds.
     pub time: ExprSrc,
     /// Whether the animation loops.
@@ -159,6 +165,10 @@ pub(crate) struct AnimTpl {
     pub ease: ExprSrc,
     /// The keyframes.
     pub keyframes: Vec<(f32, Vec<(PropId, ExprSrc)>)>,
+    /// The animated properties marked `inherit`.
+    pub inherit: Vec<PropId>,
+    /// Events emitted at keyframes: position, value and condition.
+    pub emits: Vec<(f32, ExprSrc, Option<ExprSrc>)>,
 }
 
 /// The kind of an `on` trigger.
@@ -176,6 +186,8 @@ pub(crate) enum TriggerKind {
     Changed(ExprSrc),
     /// `on push(expr)`
     Push(ExprSrc),
+    /// `on animation-end[(name)]`
+    AnimationEnd(Option<u32>),
 }
 
 /// A compiled `on` block.
@@ -196,8 +208,8 @@ pub(crate) struct TriggerTpl {
 pub(crate) enum ActionTpl {
     /// `play ...`
     Play(PlayTpl),
-    /// `prop: value;`
-    Set(PropId, ExprSrc),
+    /// `prop: value [inherit];`
+    Set(PropId, ExprSrc, bool),
     /// `emit value [if cond];`
     Emit(ExprSrc, Option<ExprSrc>),
 }
@@ -213,8 +225,17 @@ pub(crate) struct PlayTpl {
     pub speed: Option<ExprSrc>,
     /// The number of cycles to play.
     pub loops: Option<ExprSrc>,
-    /// The next play statement.
-    pub then: Option<Box<PlayTpl>>,
+    /// What to do afterwards.
+    pub then: Option<Box<ThenTpl>>,
+}
+
+/// A compiled step after `then`.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum ThenTpl {
+    /// `then play ...`
+    Play(PlayTpl),
+    /// `then emit value [if cond]`, followed by the next step.
+    Emit(ExprSrc, Option<ExprSrc>, Option<Box<ThenTpl>>),
 }
 
 /// A compiled `emit` statement.
@@ -261,6 +282,8 @@ pub struct Program {
     pub(crate) selector_classes: Vec<bool>,
     /// The longest selector chain.
     pub(crate) max_selector_depth: usize,
+    /// Whether each property is marked `inherit` anywhere, by id.
+    pub(crate) inherit_props: Vec<bool>,
 }
 
 impl Program {
@@ -358,6 +381,7 @@ impl Default for Compiler {
                 wildcard_styles: Vec::new(),
                 selector_classes: Vec::new(),
                 max_selector_depth: 0,
+                inherit_props: Vec::new(),
             },
             scopes: Vec::new(),
             widgets: HashMap::new(),
@@ -386,8 +410,10 @@ impl Default for Compiler {
 }
 
 impl Compiler {
-    /// Interns a property name.
+    /// Interns a property name. CSS names are mapped to their NekoMaid
+    /// equivalents.
     fn prop(&mut self, name: &str) -> PropId {
+        let name = props::canonical_name(name);
         if let Some(id) = self.prop_index.get(name) {
             return *id;
         }
@@ -396,6 +422,15 @@ impl Compiler {
         self.prog.props.push(name.clone());
         self.prop_index.insert(name, id);
         id
+    }
+
+    /// Records that a property is marked `inherit` somewhere.
+    fn mark_inherit(&mut self, id: PropId) {
+        let list = &mut self.prog.inherit_props;
+        if list.len() <= id.0 as usize {
+            list.resize(id.0 as usize + 1, false);
+        }
+        list[id.0 as usize] = true;
     }
 
     /// Interns a class name.
@@ -595,6 +630,9 @@ impl Compiler {
             }
             self.prog.max_selector_depth = self.prog.max_selector_depth.max(s.chain.len());
         }
+
+        // Grown as `inherit` is found while compiling.
+        self.prog.inherit_props.resize(self.prog.props.len(), false);
 
         Ok(())
     }
@@ -1005,7 +1043,7 @@ impl Compiler {
         if frame.is_some() {
             self.scopes.pop();
         }
-        let (fields, inputs, classes, triggers, emits, children) = result?;
+        let (fields, inherit, inputs, classes, triggers, emits, children) = result?;
 
         Ok(ElemTpl {
             kind,
@@ -1014,6 +1052,7 @@ impl Compiler {
             frame,
             intrinsic_slot,
             fields,
+            inherit,
             inputs,
             classes,
             triggers,
@@ -1036,6 +1075,7 @@ impl Compiler {
     ) -> Result<
         (
             Vec<(PropId, ExprSrc)>,
+            Vec<PropId>,
             Vec<(u16, ExprSrc)>,
             Vec<(u16, Option<ExprSrc>)>,
             Vec<Arc<TriggerTpl>>,
@@ -1054,6 +1094,7 @@ impl Compiler {
         }
 
         let mut fields: Vec<(PropId, ExprSrc)> = Vec::new();
+        let mut inherit: Vec<PropId> = Vec::new();
         let mut inputs: Vec<(u16, ExprSrc)> = Vec::new();
         let mut classes = Vec::new();
         let mut triggers = Vec::new();
@@ -1066,6 +1107,15 @@ impl Compiler {
                     let id = self.prop(&p.name.name);
                     let e = self.expr(&p.value)?;
                     if let Some(idx) = info.and_then(|i| i.inputs.iter().position(|x| *x == id)) {
+                        if p.inherit {
+                            return Err(NekoError::new(
+                                p.name.span,
+                                format!(
+                                    "`{}` is an input of `{}`, and inputs cannot be inherited",
+                                    p.name.name, l.widget.name
+                                ),
+                            ));
+                        }
                         inputs.retain(|(i, _)| *i as usize != idx);
                         inputs.push((idx as u16, e));
                     } else {
@@ -1078,6 +1128,11 @@ impl Compiler {
                         }
                         fields.retain(|(i, _)| *i != id);
                         fields.push((id, e));
+                        inherit.retain(|i| *i != id);
+                        if p.inherit {
+                            inherit.push(id);
+                            self.mark_inherit(id);
+                        }
                     }
                 }
                 BodyItem::Class { name, condition } => {
@@ -1154,7 +1209,7 @@ impl Compiler {
         }
 
         fields.sort_by_key(|(id, _)| *id);
-        Ok((fields, inputs, classes, triggers, emits, children))
+        Ok((fields, inherit, inputs, classes, triggers, emits, children))
     }
 
     /// Compiles an `on` block.
@@ -1205,11 +1260,29 @@ impl Compiler {
             "class-removed" => TriggerKind::ClassRemoved(class_arg(self)?),
             "changed" | "change" => TriggerKind::Changed(expr_arg(self)?),
             "push" => TriggerKind::Push(expr_arg(self)?),
+            "animation-end" => match t.arg.as_ref().map(|a| &a.kind) {
+                None => TriggerKind::AnimationEnd(None),
+                Some(ExprKind::Lit(Value::String(name))) => match self.animations.get(&**name) {
+                    Some(a) => TriggerKind::AnimationEnd(Some(*a)),
+                    None => {
+                        return Err(NekoError::new(
+                            t.arg.as_ref().unwrap().span,
+                            format!("unknown animation `{name}`"),
+                        ));
+                    }
+                },
+                Some(_) => {
+                    return Err(NekoError::new(
+                        t.kind.span,
+                        "`animation-end` expects an animation name, such as `animation-end(fade-in)`",
+                    ));
+                }
+            },
             other => {
                 return Err(NekoError::new(
                     t.kind.span,
                     format!(
-                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed or push"
+                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push or animation-end"
                     ),
                 ));
             }
@@ -1237,14 +1310,14 @@ impl Compiler {
                     Action::Play(p) => ActionTpl::Play(self.play(p)?),
                     Action::Set(p) => {
                         let id = self.prop(&p.name.name);
-                        ActionTpl::Set(id, self.expr(&p.value)?)
+                        if p.inherit {
+                            self.mark_inherit(id);
+                        }
+                        ActionTpl::Set(id, self.expr(&p.value)?, p.inherit)
                     }
                     Action::Emit(e) => {
-                        let cond = match &e.condition {
-                            Some(c) => Some(self.expr(c)?),
-                            None => None,
-                        };
-                        ActionTpl::Emit(self.expr(&e.value)?, cond)
+                        let (value, cond) = self.emit_action(e)?;
+                        ActionTpl::Emit(value, cond)
                     }
                 });
             }
@@ -1306,10 +1379,7 @@ impl Compiler {
                 format!("`loop` expects a number of loops of 0 or more, found {v}"),
             ));
         }
-        let then = match &p.then {
-            Some(t) => Some(Box::new(self.play(t)?)),
-            None => None,
-        };
+        let then = self.then(p.then.as_deref())?;
         Ok(PlayTpl {
             anim,
             duration,
@@ -1317,6 +1387,28 @@ impl Compiler {
             loops,
             then,
         })
+    }
+
+    /// Compiles the steps after `then`.
+    fn then(&mut self, t: Option<&Then>) -> Result<Option<Box<ThenTpl>>, NekoError> {
+        Ok(match t {
+            None => None,
+            Some(Then::Play(p)) => Some(Box::new(ThenTpl::Play(self.play(p)?))),
+            Some(Then::Emit(e, next)) => {
+                let (value, cond) = self.emit_action(e)?;
+                let next = self.then(next.as_deref())?;
+                Some(Box::new(ThenTpl::Emit(value, cond, next)))
+            }
+        })
+    }
+
+    /// Compiles the value and condition of an `emit` outside of layouts.
+    fn emit_action(&mut self, e: &EmitStmt) -> Result<(ExprSrc, Option<ExprSrc>), NekoError> {
+        let cond = match &e.condition {
+            Some(c) => Some(self.expr(c)?),
+            None => None,
+        };
+        Ok((self.expr(&e.value)?, cond))
     }
 
     /// Compiles and flattens a style block.
@@ -1408,12 +1500,29 @@ impl Compiler {
                 .cloned();
 
             let mut props: Vec<(PropId, ExprSrc)> = Vec::new();
+            let mut inherit: Vec<PropId> = Vec::new();
             for item in &s.body {
                 if let StyleItem::Prop(p) = item {
                     let id = self.prop(&p.name.name);
                     let e = self.expr(&p.value)?;
                     props.retain(|(i, _)| *i != id);
                     props.push((id, e));
+                    inherit.retain(|i| *i != id);
+                    if p.inherit {
+                        if let Some(w) = &widget
+                            && w.inputs.contains(&id)
+                        {
+                            return Err(NekoError::new(
+                                p.name.span,
+                                format!(
+                                    "`{}` is an input of `{}`, and inputs cannot be inherited",
+                                    p.name.name, w.name
+                                ),
+                            ));
+                        }
+                        inherit.push(id);
+                        self.mark_inherit(id);
+                    }
                 }
             }
             props.sort_by_key(|(id, _)| *id);
@@ -1434,6 +1543,7 @@ impl Compiler {
                     frame,
                     props,
                     input_of,
+                    inherit,
                     widget: widget.map(|w| w.id),
                 });
             }
@@ -1454,10 +1564,13 @@ impl Compiler {
     /// Compiles an animation.
     fn animation(&mut self, a: &AnimationDef) -> Result<AnimTpl, NekoError> {
         let mut anim = AnimTpl {
+            name: Arc::from(a.name.name.as_str()),
             time: ExprSrc::Const(Value::Number(1.0)),
             looping: ExprSrc::Const(Value::Bool(false)),
             ease: ExprSrc::Const(Value::from("linear")),
             keyframes: Vec::new(),
+            inherit: Vec::new(),
+            emits: Vec::new(),
         };
         for s in &a.settings {
             let e = self.expr(&s.value)?;
@@ -1476,28 +1589,37 @@ impl Compiler {
         // Plain number positions are normalized so the smallest is at 0 and
         // the largest is at 1: `0, 5, 10` becomes `0, 0.5, 1`. Percentages
         // are already normalized and are used as-is.
-        let numbers = a.keyframes.iter().filter_map(|(p, _)| match p {
-            KeyframePos::Number(n) => Some(*n),
+        let numbers = a.keyframes.iter().filter_map(|k| match k.pos {
+            KeyframePos::Number(n) => Some(n),
             KeyframePos::Percent(_) => None,
         });
         let first = numbers.clone().fold(f64::INFINITY, f64::min);
         let last = numbers.fold(f64::NEG_INFINITY, f64::max);
         let range = last - first;
-        for (pos, props) in &a.keyframes {
-            let pos = match *pos {
+        for kf in &a.keyframes {
+            let pos = match kf.pos {
                 KeyframePos::Percent(p) => p / 100.0,
                 KeyframePos::Number(n) if range > 0.0 => (n - first) / range,
                 KeyframePos::Number(_) => 0.0,
-            };
+            } as f32;
             let mut out = Vec::new();
-            for p in props {
+            for p in &kf.props {
                 let id = self.prop(&p.name.name);
                 out.push((id, self.expr(&p.value)?));
+                if p.inherit && !anim.inherit.contains(&id) {
+                    anim.inherit.push(id);
+                    self.mark_inherit(id);
+                }
             }
-            anim.keyframes.push((pos as f32, out));
+            for e in &kf.emits {
+                let (value, cond) = self.emit_action(e)?;
+                anim.emits.push((pos, value, cond));
+            }
+            anim.keyframes.push((pos, out));
         }
-        anim.keyframes
-            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let by_pos = |a: &f32, b: &f32| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal);
+        anim.keyframes.sort_by(|a, b| by_pos(&a.0, &b.0));
+        anim.emits.sort_by(|a, b| by_pos(&a.0, &b.0));
         if anim.keyframes.is_empty() {
             return Err(NekoError::new(
                 a.span,

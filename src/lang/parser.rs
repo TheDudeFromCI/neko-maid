@@ -266,11 +266,7 @@ impl Parser {
         };
 
         if matches!(self.peek2(), Tok::Colon) {
-            let name = self.ident("a property name")?;
-            self.next();
-            let value = self.expr()?;
-            self.expect(&Tok::Semi)?;
-            return Ok(BodyItem::Prop(PropAssign { name, value }));
+            return Ok(BodyItem::Prop(self.prop_assign()?));
         }
 
         self.next();
@@ -352,29 +348,15 @@ impl Parser {
         while !self.eat(&Tok::RBrace) {
             let aspan = self.span();
             if matches!(self.peek2(), Tok::Colon) {
-                let name = self.ident("a property name")?;
-                self.next();
-                let value = self.expr()?;
-                self.expect(&Tok::Semi)?;
-                actions.push(Action::Set(PropAssign { name, value }));
+                actions.push(Action::Set(self.prop_assign()?));
             } else if self.eat_word("play") {
                 let play = self.play()?;
                 self.expect(&Tok::Semi)?;
                 actions.push(Action::Play(play));
             } else if self.eat_word("emit") {
-                let value = self.expr()?;
-                let condition = if self.eat_word("if") {
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
+                let emit = self.emit_action(aspan)?;
                 self.expect(&Tok::Semi)?;
-                actions.push(Action::Emit(EmitStmt {
-                    value,
-                    on: None,
-                    condition,
-                    span: aspan,
-                }));
+                actions.push(Action::Emit(emit));
             } else {
                 return Err(self.error_expected("`play`, `emit`, a property assignment or `}`"));
             }
@@ -415,18 +397,61 @@ impl Parser {
                 break;
             }
         }
-        let then = if self.eat_word("then") {
-            self.expect_word("play")?;
-            Some(Box::new(self.play()?))
-        } else {
-            None
-        };
+        let then = self.then()?;
         Ok(PlayStmt {
             animation,
             duration,
             speed,
             loops,
             then,
+        })
+    }
+
+    /// Parses an optional `then play ...` or `then emit ...`.
+    fn then(&mut self) -> PResult<Option<Box<Then>>> {
+        if !self.eat_word("then") {
+            return Ok(None);
+        }
+        let span = self.span();
+        if self.eat_word("play") {
+            Ok(Some(Box::new(Then::Play(self.play()?))))
+        } else if self.eat_word("emit") {
+            let emit = self.emit_action(span)?;
+            let next = self.then()?;
+            Ok(Some(Box::new(Then::Emit(emit, next))))
+        } else {
+            Err(self.error_expected("`play` or `emit` after `then`"))
+        }
+    }
+
+    /// Parses `value [if cond]` after `emit` in `on` blocks, `then` and
+    /// keyframes.
+    fn emit_action(&mut self, span: Span) -> PResult<EmitStmt> {
+        let value = self.expr()?;
+        let condition = if self.eat_word("if") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
+        Ok(EmitStmt {
+            value,
+            on: None,
+            condition,
+            span,
+        })
+    }
+
+    /// Parses `name: value [inherit];`.
+    fn prop_assign(&mut self) -> PResult<PropAssign> {
+        let name = self.ident("a property name")?;
+        self.expect(&Tok::Colon)?;
+        let value = self.expr()?;
+        let inherit = self.eat_word("inherit");
+        self.expect(&Tok::Semi)?;
+        Ok(PropAssign {
+            name,
+            value,
+            inherit,
         })
     }
 
@@ -467,11 +492,7 @@ impl Parser {
         while !self.eat(&Tok::RBrace) {
             let ispan = self.span();
             if matches!(self.peek2(), Tok::Colon) {
-                let name = self.ident("a property name")?;
-                self.next();
-                let value = self.expr()?;
-                self.expect(&Tok::Semi)?;
-                body.push(StyleItem::Prop(PropAssign { name, value }));
+                body.push(StyleItem::Prop(self.prop_assign()?));
             } else if self.eat_word("with") {
                 body.push(StyleItem::Nested(self.style_block(ispan)?));
             } else if self.eat_word("local") {
@@ -509,7 +530,11 @@ impl Parser {
                 self.next();
                 let value = self.expr()?;
                 self.expect(&Tok::Semi)?;
-                def.settings.push(PropAssign { name, value });
+                def.settings.push(PropAssign {
+                    name,
+                    value,
+                    inherit: false,
+                });
             } else if self.eat_word("keyframes") {
                 self.expect(&Tok::LBrace)?;
                 while !self.eat(&Tok::RBrace) {
@@ -531,15 +556,22 @@ impl Parser {
                         }
                     };
                     self.expect(&Tok::LBrace)?;
-                    let mut props = Vec::new();
+                    let mut kf = Keyframe {
+                        pos,
+                        props: Vec::new(),
+                        emits: Vec::new(),
+                    };
                     while !self.eat(&Tok::RBrace) {
-                        let name = self.ident("a property name")?;
-                        self.expect(&Tok::Colon)?;
-                        let value = self.expr()?;
-                        self.expect(&Tok::Semi)?;
-                        props.push(PropAssign { name, value });
+                        let espan = self.span();
+                        if self.peek().is_word("emit") && !matches!(self.peek2(), Tok::Colon) {
+                            self.next();
+                            kf.emits.push(self.emit_action(espan)?);
+                            self.expect(&Tok::Semi)?;
+                        } else {
+                            kf.props.push(self.prop_assign()?);
+                        }
                     }
-                    def.keyframes.push((pos, props));
+                    def.keyframes.push(kf);
                 }
             } else {
                 return Err(self.error_expected("`time`, `loop`, `ease`, `keyframes` or `}`"));

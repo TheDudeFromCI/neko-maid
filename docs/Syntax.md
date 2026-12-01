@@ -14,6 +14,7 @@ one wins.
 - [Variables](#variables)
 - [Layouts](#layouts)
 - [Styles](#styles)
+- [Inheritance](#inheritance)
 - [Classes](#classes)
 - [Widgets](#widgets)
 - [Conditions and Loops](#conditions-and-loops)
@@ -211,7 +212,8 @@ Properties are resolved in this order, highest priority first:
 2. Values set by `on` blocks.
 3. Fields of the element.
 4. Matching styles, later ones first.
-5. The property's default.
+5. A value inherited from an ancestor. (See [Inheritance](#inheritance).)
+6. The property's default.
 
 ### Selectors
 
@@ -242,6 +244,53 @@ style effect if $god-mode {
   color: blue;
 }
 ```
+
+## Inheritance
+
+Add `inherit` after a value to pass it down to every descendant that does not
+set the property itself, directly or through a style.
+
+```nekomaid
+var fade = 1;
+
+layout div {
+  // The whole panel fades together.
+  opacity: $fade inherit;
+
+  with p { text: "Faded with the panel."; }
+  with p {
+    // Its own value wins.
+    opacity: 1;
+    text: "Always opaque.";
+  }
+}
+```
+
+`inherit` works anywhere a property is set: on elements, in styles, in `on`
+blocks and in animation keyframes. An animation that sets a property with
+`inherit` in any of its keyframes passes the animated value down.
+
+```nekomaid
+style div +dark-theme { color: white inherit; }
+
+animation fade-out {
+  time: 0.3s;
+  keyframes {
+    0 { opacity: 1 inherit; }
+    1 { opacity: 0 inherit; }
+  }
+}
+```
+
+An element without its own value takes the value of the nearest ancestor
+whose own value is marked `inherit`. Ancestors that set the property without
+`inherit` are skipped, so in the example above, children of the "Always
+opaque" paragraph would still fade with the panel. To change the value for a
+whole branch, set it with `inherit` on the branch's root.
+
+Widget inputs cannot be inherited. Inheritance follows the elements as they
+are drawn, so children placed into a widget's output inherit from the
+widget's elements around them.
 
 ## Classes
 
@@ -481,7 +530,7 @@ layout p {
 ```nekomaid
 on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
-  play <animation> [for <time>] [at <speed>] [loop <count>] [then play ...];
+  play <animation> [for <time>] [at <speed>] [loop <count>] [then play ... | then emit ...];
   emit <value> [if <condition>];
 }
 ```
@@ -494,6 +543,7 @@ on <trigger> [local <name>] [if <condition>] {
 | `class-removed(name)`| The class is removed from the element.         | The class name        |
 | `changed(expr)`      | The value of the expression changes. Also `change(expr)`. | The new value |
 | `push(expr)`         | The list gets longer.                          | The last item         |
+| `animation-end`      | An animation of the element ends. Also `animation-end(name)` for one animation. | The animation name |
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.
@@ -577,6 +627,49 @@ play fade-in at 0.5 then play pulse;
 play pulse loop 2 then play idle;
 ```
 
+### Events from animations
+
+Animations can tell the engine, and the UI's own `on event` blocks, how far
+along they are, in three ways.
+
+`then emit` emits an event when the step before it ends. It can be
+followed by more steps.
+
+```nekomaid
+play pop-out then emit "closed";
+play shake then emit "shaken" if $loud then play idle;
+```
+
+`emit` inside a keyframe emits an event each time the animation reaches that
+keyframe, including on every cycle of a looping animation. Positions count
+eased time, so an emit fires together with the keyframe values it is written
+with. Keyframe emits can use global variables.
+
+```nekomaid
+animation attack {
+  time: 0.6s;
+  keyframes {
+    0 { translate-x: 0px; }
+    40% { translate-x: 30px; emit "hit"; }
+    100% { translate-x: 0px; }
+  }
+}
+```
+
+`on animation-end` runs when an animation of the element ends: when it
+finishes its cycles, or when its `for` time runs out. It does not run for
+looping animations without `for` or `loop`, or for animations that are
+replaced by another `play`. Use `animation-end(name)` to react to a single
+animation; `local` gives the name of the animation that ended.
+
+```nekomaid
+layout div {
+  on load { play pop-in; }
+  on animation-end(pop-in) { play idle; }
+  on animation-end local name { emit "finished " + $name; }
+}
+```
+
 ## Imports
 
 ```nekomaid
@@ -592,6 +685,18 @@ it are reloaded.
 ## Properties
 
 Lengths accept pixels (`10px` or `10`), percentages (`50%`) and `auto`.
+
+Common CSS names work too, and mean the same as their NekoMaid names:
+
+| CSS name                                   | NekoMaid name                         |
+| ------------------------------------------ | ------------------------------------- |
+| `position`                                 | `position-type`                       |
+| `text-align`                               | `justify`                             |
+| `background`                               | `background-color`                    |
+| `border-width`                             | `border-thickness`                    |
+| `border-<side>-width`                      | `border-thickness-<side>`             |
+| `border-<side>-color`                      | `border-color-<side>`                 |
+| `border-<top/bottom>-<left/right>-radius`  | `border-radius-<top/bottom>-<left/right>` |
 
 **Layout:** `display` (flex, grid, block, none), `box-sizing`,
 `position-type` (relative, absolute), `overflow`, `overflow-x`, `overflow-y`
@@ -610,14 +715,14 @@ Lengths accept pixels (`10px` or `10`), percentages (`50%`) and `auto`.
 **Colors and borders:** `background-color`, `border-color` (and `-top`,
 `-left`, `-right`, `-bottom`), `border-radius` (and `-top-left`,
 `-top-right`, `-bottom-left`, `-bottom-right`), `opacity` (0 to 1; multiplies
-the element's own colors and is not inherited by children).
+the element's own colors; add [`inherit`](#inheritance) to fade children too).
 
 **Transform:** `rotation` (degrees), `scale`, `scale-x`, `scale-y`,
 `translate-x`, `translate-y`.
 
 **Text (`p`, `span`, `text-input`):** `text`, `color`, `font` (an asset
 path), `font-size`, `line-height`, `font-smoothing` (none, antialiased),
-`justify` (left, right, center, justified), `line-break` (word, char,
+`justify` (left, right, center, justified or justify), `line-break` (word, char,
 word-or-char, nowrap).
 
 **Images (`img`):** `src`, `tint`, `flip-x`, `flip-y`, `mode` (auto,

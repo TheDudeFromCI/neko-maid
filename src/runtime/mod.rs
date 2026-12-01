@@ -272,10 +272,33 @@ pub(crate) struct AnimState {
     pub keyframes: Vec<(f32, Vec<(PropId, Value)>)>,
     /// How long to play before moving on to the next queued animation.
     pub limit: Option<f32>,
-    /// The animations queued with `then`.
-    pub queue: VecDeque<PlayStep>,
+    /// The steps queued with `then`.
+    pub queue: VecDeque<ChainStep>,
     /// Whether the animation finished and is holding its last frame.
     pub finished: bool,
+    /// The animated properties that are passed down to descendants.
+    pub inherit: Vec<PropId>,
+    /// How far keyframe emits have run, in eased cycles. Starts below 0 so
+    /// that emits at position 0 run when the animation starts.
+    pub emit_pos: f32,
+}
+
+/// A step of a `play ... then ...` chain.
+#[derive(Debug, Clone)]
+pub(crate) enum ChainStep {
+    /// Play an animation.
+    Play(PlayStep),
+    /// Emit an event.
+    Emit {
+        /// The value.
+        value: ExprSrc,
+        /// The condition.
+        cond: Option<ExprSrc>,
+        /// The frame the statement was declared in.
+        frame: Id,
+        /// The trigger's `local` binding, if any.
+        arg: Option<(u32, Value)>,
+    },
 }
 
 /// One evaluated step of a `play ... then play ...` chain.
@@ -330,6 +353,10 @@ pub(crate) struct Elem {
     pub fields: Vec<(PropId, BSrc)>,
     /// Properties assigned by `on` blocks.
     pub overrides: Vec<(PropId, Value)>,
+    /// The fields marked `inherit`.
+    pub inherit_fields: SmallVec<[PropId; 2]>,
+    /// The `on` block assignments marked `inherit`.
+    pub inherit_overrides: SmallVec<[PropId; 2]>,
     /// Properties set by the running animation.
     pub anim_values: Vec<(PropId, Value)>,
     /// The running animation.

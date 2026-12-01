@@ -288,21 +288,53 @@ impl Runtime {
     }
 
     /// Resolves the current value of a property. A `null` value at any level
-    /// leaves the property unset there, deferring to the next level.
+    /// leaves the property unset there, deferring to the next level. When the
+    /// element does not set the property itself, it takes the value of the
+    /// nearest ancestor whose own value is marked `inherit`.
     pub fn resolve(&self, elem: Id, prop: PropId) -> Option<&Value> {
         let e = self.elems.get(elem)?;
-        let set = |v: &Value| !v.is_null();
-        if let Some((_, v)) = e.anim_values.iter().find(|(p, v)| *p == prop && set(v)) {
+        if let Some((v, _)) = self.resolve_own(e, prop) {
             return Some(v);
         }
+        if !self.is_inheritable(prop) {
+            return None;
+        }
+        let mut cur = e.parent;
+        while let Some(p) = cur {
+            let pe = self.elems.get(p)?;
+            if let Some((v, true)) = self.resolve_own(pe, prop) {
+                return Some(v);
+            }
+            cur = pe.parent;
+        }
+        None
+    }
+
+    /// Returns whether a property is marked `inherit` anywhere.
+    fn is_inheritable(&self, prop: PropId) -> bool {
+        self.program
+            .inherit_props
+            .get(prop.0 as usize)
+            .copied()
+            .unwrap_or(false)
+    }
+
+    /// Resolves the value an element sets for a property itself, and whether
+    /// that value is passed down to its descendants.
+    fn resolve_own<'a>(&'a self, e: &'a Elem, prop: PropId) -> Option<(&'a Value, bool)> {
+        let set = |v: &Value| !v.is_null();
+        if let Some((_, v)) = e.anim_values.iter().find(|(p, v)| *p == prop && set(v)) {
+            let inherit = e.anim.as_ref().is_some_and(|a| a.inherit.contains(&prop));
+            return Some((v, inherit));
+        }
         if let Some((_, v)) = e.overrides.iter().find(|(p, v)| *p == prop && set(v)) {
-            return Some(v);
+            return Some((v, e.inherit_overrides.contains(&prop)));
         }
         if let Ok(i) = e.fields.binary_search_by_key(&prop, |(p, _)| *p)
             && let Some(v) = self.read_ref(&e.fields[i].1)
             && set(v)
         {
-            return Some(v);
+            return Some((v, e.inherit_fields.contains(&prop)));
         }
         for c in e.cands.iter().rev() {
             if !c.active {
@@ -314,7 +346,7 @@ impl Runtime {
                 && let Some(v) = self.read_ref(&self.styles[c.style as usize].props[j])
                 && set(v)
             {
-                return Some(v);
+                return Some((v, s.inherit.contains(&prop)));
             }
         }
         None
@@ -325,7 +357,8 @@ impl Runtime {
         let Some(e) = self.elems.get_mut(elem) else {
             return;
         };
-        if !e.dirty.contains(&prop) {
+        let already_dirty = e.dirty.contains(&prop);
+        if !already_dirty {
             e.dirty.push(prop);
         }
         if !e.in_dirty_list {
@@ -334,6 +367,17 @@ impl Runtime {
         }
         if prop == props::VALUE || prop == props::DISABLED {
             self.behavior_dirty.push(elem);
+        }
+        // Descendants may take their value from this element. If the property
+        // was already dirty, they were marked then.
+        if !already_dirty && self.is_inheritable(prop) {
+            let mut children = Vec::new();
+            if let Some(e) = self.elems.get(elem) {
+                self.child_elems(&e.children, &mut children);
+            }
+            for c in children {
+                self.mark_prop_dirty(c, prop);
+            }
         }
     }
 

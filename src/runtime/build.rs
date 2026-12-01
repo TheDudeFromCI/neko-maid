@@ -13,6 +13,8 @@ use crate::compile::{ChildItem, ElemKind, ElemTpl, SlotDef, TriggerKind};
 struct Fwd {
     /// Forwarded properties. Earlier entries have priority.
     fields: Vec<(PropId, BSrc)>,
+    /// The forwarded properties marked `inherit`.
+    inherit: SmallVec<[PropId; 2]>,
     /// Forwarded classes.
     classes: Vec<(u16, Option<BSrc>)>,
     /// Forwarded triggers.
@@ -326,6 +328,9 @@ impl Runtime {
             }
             let b = self.bind(src, frame);
             fwd.fields.push((*p, b));
+            if tpl.inherit.contains(p) {
+                fwd.inherit.push(*p);
+            }
         }
         for (c, cond) in &tpl.classes {
             let b = cond.as_ref().map(|c| self.bind(c, frame));
@@ -354,6 +359,7 @@ impl Runtime {
                 for (i, (name, _)) in wt.inputs.iter().enumerate() {
                     if let Some(pos) = fwd.fields.iter().position(|(p, _)| p == name) {
                         usages[i] = Some(fwd.fields.remove(pos).1);
+                        fwd.inherit.retain(|p| p != name);
                     } else if let Some((_, src)) =
                         tpl.inputs.iter().find(|(idx, _)| *idx as usize == i)
                     {
@@ -462,6 +468,8 @@ impl Runtime {
             native_classes: SmallVec::new(),
             fields,
             overrides: Vec::new(),
+            inherit_fields: fwd.inherit,
+            inherit_overrides: SmallVec::new(),
             anim_values: Vec::new(),
             anim: None,
             cands: Vec::new(),
@@ -536,6 +544,13 @@ impl Runtime {
         if native.has_value() && !props.contains(&crate::compile::props::VALUE) {
             props.push(crate::compile::props::VALUE);
         }
+        // Properties passed down by ancestors.
+        for (i, inherited) in self.program.inherit_props.iter().enumerate() {
+            let p = PropId(i as u16);
+            if *inherited && !props.contains(&p) && self.resolve(elem, p).is_some() {
+                props.push(p);
+            }
+        }
         for p in props {
             self.mark_prop_dirty(elem, p);
         }
@@ -563,7 +578,9 @@ impl Runtime {
                         self.add_effect(c, Effect::Trigger(elem, i as u16));
                     }
                 }
-                TriggerKind::ClassAdded(_) | TriggerKind::ClassRemoved(_) => {}
+                TriggerKind::ClassAdded(_)
+                | TriggerKind::ClassRemoved(_)
+                | TriggerKind::AnimationEnd(_) => {}
             }
         }
 
