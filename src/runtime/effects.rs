@@ -285,6 +285,7 @@ impl Runtime {
             limit,
             speed,
             loops,
+            cont: p.cont,
         }
     }
 
@@ -326,8 +327,19 @@ impl Runtime {
             limit,
             speed,
             loops,
+            cont,
         } = step;
-        if !self.elems.contains(elem) {
+        let Some(e) = self.elems.get(elem) else {
+            return;
+        };
+        // `continue` leaves a running animation alone. Its own `then` chain
+        // still runs when it ends.
+        if cont
+            && anim.is_some()
+            && e.tracks
+                .iter()
+                .any(|t| t.anim == anim && (!t.finished || t.limit.is_some()))
+        {
             return;
         }
         if anim.is_none() {

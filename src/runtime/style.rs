@@ -427,22 +427,35 @@ impl Runtime {
         }
     }
 
-    /// Fires the `property-changed` triggers of a property whose target
+    /// Fires the `property-changed` triggers of a property whose shown value
+    /// changed, and the `target-changed` triggers of one whose target
     /// changed.
     pub(super) fn check_property_changed(&mut self, elem: Id, prop: PropId) {
         if !self.elems.contains(elem) {
             return;
         }
-        let new = self.resolve_target(elem, prop).cloned().unwrap_or_default();
-        let mut fire: SmallVec<[u16; 1]> = SmallVec::new();
-        for (p, t, last) in self.elems[elem].prop_watch.iter_mut() {
-            if *p == prop && *last != new {
+        let shown = self.resolve(elem, prop).cloned().unwrap_or_default();
+        let target = self.resolve_target(elem, prop).cloned().unwrap_or_default();
+        let mut fire: SmallVec<[(u16, Value); 1]> = SmallVec::new();
+        for (p, t, is_target, last) in self.elems[elem].prop_watch.iter_mut() {
+            let new = if *is_target { &target } else { &shown };
+            if *p == prop && last != new {
                 *last = new.clone();
-                fire.push(*t);
+                fire.push((*t, new.clone()));
             }
         }
-        for t in fire {
-            self.fire_trigger(elem, t, new.clone());
+        for (t, v) in fire {
+            self.prop_fires += 1;
+            if self.prop_fires > MAX_PROPERTY_TRIGGERS {
+                if self.prop_fires == MAX_PROPERTY_TRIGGERS + 1 {
+                    self.report(
+                        "too many `property-changed` triggers in a single frame; is a trigger playing an animation of the property it watches?"
+                            .into(),
+                    );
+                }
+                return;
+            }
+            self.fire_trigger(elem, t, v);
         }
     }
 
@@ -452,7 +465,7 @@ impl Runtime {
         let Some(e) = self.elems.get_mut(elem) else {
             return;
         };
-        if e.prop_watch.iter().any(|(p, _, _)| *p == prop) {
+        if e.prop_watch.iter().any(|(p, _, _, _)| *p == prop) {
             self.prop_checks.push((elem, prop));
         }
         let Some(e) = self.elems.get_mut(elem) else {

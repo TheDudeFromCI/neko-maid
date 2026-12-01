@@ -865,7 +865,7 @@ animation settle {
 }
 layout div {
   width: $w target;
-  on property-changed(width) local v { play settle; emit "now " + $v; }
+  on target-changed(width) local v { play settle; emit "now " + $v; }
 }
 "#);
     let e = elems(&r)[0];
@@ -897,7 +897,7 @@ layout div {
     r.update(0.5);
     assert_eq!(get(&r, e, "width"), Value::Pixels(90.0));
 
-    // Animations do not fire `property-changed`.
+    // Animations do not fire `target-changed`.
     outgoing(&mut r);
     r.update(1.0);
     assert_eq!(outgoing(&mut r), Vec::<Value>::new());
@@ -1031,4 +1031,103 @@ layout div {
     assert_eq!(get(&r, e, "color"), Value::Null);
     r.update(1.0);
     assert_eq!(outgoing(&mut r), vec![Value::from("done")]);
+}
+
+#[test]
+fn property_and_target_changed() {
+    let mut r = rt(r#"
+var w = 10px;
+var t = 10px;
+animation move { time: 1s; keyframes { 0 { width: 0px; } 1 { width: 100px; } } }
+layout div {
+  width: $w;
+  on property-changed(width) local v { emit "shown " + $v; }
+  on target-changed(width) local v { emit "target " + $v; }
+  on event local e if $e == "move" { play move; }
+}
+layout div {
+  width: $t target;
+  on property-changed(width) local v { emit "b shown " + $v; }
+  on target-changed(width) local v { emit "b target " + $v; }
+}
+"#);
+    // Nothing fires for the starting values.
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // A plain value changes both.
+    set(&mut r, "w", Value::Pixels(20.0));
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("shown 20px"), Value::from("target 20px")]
+    );
+
+    // Animations change only the shown value.
+    r.emit(Value::from("move"));
+    r.update(0.0);
+    assert_eq!(outgoing(&mut r), vec![Value::from("shown 0px")]);
+    r.update(0.5);
+    let out = outgoing(&mut r);
+    assert_eq!(out, vec![Value::from("shown 50px")]);
+    assert!(
+        !out.iter()
+            .any(|v| v.to_display_string().starts_with("target"))
+    );
+
+    // A value marked `target` changes only the target.
+    set(&mut r, "t", Value::Pixels(30.0));
+    assert_eq!(outgoing(&mut r), vec![Value::from("b target 30px")]);
+}
+
+#[test]
+fn play_continue_keeps_running_animations() {
+    let mut r = rt(r#"
+var hp = 100px;
+animation trail {
+  time: 1s;
+  keyframes { 0 { width: current; } 40% { width: current; } 100% { width: target; } }
+}
+layout div {
+  width: $hp target;
+  on target-changed(width) { play trail continue; }
+}
+"#);
+    let e = elems(&r)[0];
+    // A hit, then regeneration on every frame.
+    set(&mut r, "hp", Value::Pixels(50.0));
+    let mut hp = 50.0;
+    for _ in 0..30 {
+        hp += 0.1;
+        let slot = r.program.global_index["hp"];
+        r.set_global(slot, Value::Pixels(hp));
+        r.update(1.0 / 60.0);
+    }
+    // Half a second in, the trail is past its hold and on the way down.
+    let Value::Pixels(w) = get(&r, e, "width") else {
+        panic!()
+    };
+    assert!(w < 100.0 && w > hp, "{w}");
+    for _ in 0..30 {
+        hp += 0.1;
+        let slot = r.program.global_index["hp"];
+        r.set_global(slot, Value::Pixels(hp));
+        r.update(1.0 / 60.0);
+    }
+    // One second in, it reached the target, which kept moving. (Further
+    // changes start a new run, which holds before sliding again.)
+    let Value::Pixels(w) = get(&r, e, "width") else {
+        panic!()
+    };
+    assert!((w - hp).abs() < 0.5, "{w} vs {hp}");
+}
+
+#[test]
+fn property_trigger_loops_are_cut_off() {
+    let mut r = rt(r#"
+animation wobble { time: 1s; keyframes { 0 { width: 0px; } 1 { width: 10px; } } }
+layout div { on load { play wobble; } on property-changed(width) { play wobble; } }
+"#);
+    // Each frame restarts the animation; the update must still end.
+    r.update(0.1);
+    r.update(0.1);
+    let _ = elems(&r);
 }

@@ -192,8 +192,10 @@ pub(crate) enum TriggerKind {
     Push(ExprSrc),
     /// `on animation-end[(name)]`
     AnimationEnd(Option<u32>),
-    /// `on property-changed(name)`
+    /// `on property-changed(name)`: the shown value changed.
     PropertyChanged(PropId),
+    /// `on target-changed(name)`: the target changed.
+    TargetChanged(PropId),
 }
 
 /// A compiled `on` block.
@@ -240,6 +242,8 @@ pub(crate) struct PlayTpl {
     pub speed: Option<ExprSrc>,
     /// The number of cycles to play.
     pub loops: Option<ExprSrc>,
+    /// Whether to leave the animation alone if it is already running.
+    pub cont: bool,
     /// A play statement started at the same time.
     pub and: Option<Box<PlayTpl>>,
     /// What to do afterwards.
@@ -1301,17 +1305,23 @@ impl Compiler {
             "class-removed" => TriggerKind::ClassRemoved(class_arg(self)?),
             "changed" | "change" => TriggerKind::Changed(expr_arg(self)?),
             "push" => TriggerKind::Push(expr_arg(self)?),
-            "property-changed" => match t.arg.as_ref().map(|a| &a.kind) {
-                Some(ExprKind::Lit(Value::String(name))) => {
-                    TriggerKind::PropertyChanged(self.prop(name))
+            kind @ ("property-changed" | "target-changed") => {
+                match t.arg.as_ref().map(|a| &a.kind) {
+                    Some(ExprKind::Lit(Value::String(name))) => {
+                        let p = self.prop(name);
+                        match kind {
+                            "property-changed" => TriggerKind::PropertyChanged(p),
+                            _ => TriggerKind::TargetChanged(p),
+                        }
+                    }
+                    _ => {
+                        return Err(NekoError::new(
+                            t.kind.span,
+                            format!("`{kind}` expects a property name, such as `{kind}(width)`"),
+                        ));
+                    }
                 }
-                _ => {
-                    return Err(NekoError::new(
-                        t.kind.span,
-                        "`property-changed` expects a property name, such as `property-changed(width)`",
-                    ));
-                }
-            },
+            }
             "animation-end" => match t.arg.as_ref().map(|a| &a.kind) {
                 None => TriggerKind::AnimationEnd(None),
                 Some(ExprKind::Lit(Value::String(name))) => match self.animations.get(&**name) {
@@ -1334,7 +1344,7 @@ impl Compiler {
                 return Err(NekoError::new(
                     t.kind.span,
                     format!(
-                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end or property-changed"
+                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, property-changed or target-changed"
                     ),
                 ));
             }
@@ -1448,6 +1458,7 @@ impl Compiler {
             duration,
             speed,
             loops,
+            cont: p.cont,
             and,
             then,
         })

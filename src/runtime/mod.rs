@@ -329,6 +329,8 @@ pub(crate) struct PlayStep {
     pub speed: f32,
     /// The `loop` count.
     pub loops: Option<f32>,
+    /// Whether to leave the animation alone if it is already running.
+    pub cont: bool,
 }
 
 /// Easing functions.
@@ -387,9 +389,9 @@ pub(crate) struct Elem {
     pub anim_inherit: SmallVec<[PropId; 2]>,
     /// The animation tracks, oldest first.
     pub tracks: Vec<AnimState>,
-    /// `property-changed` triggers: the property, the trigger and the last
-    /// seen target.
-    pub prop_watch: SmallVec<[(PropId, u16, Value); 1]>,
+    /// `property-changed` and `target-changed` triggers: the property, the
+    /// trigger, whether it watches the target, and the last seen value.
+    pub prop_watch: SmallVec<[(PropId, u16, bool, Value); 1]>,
     /// The style candidates, sorted by style index.
     pub cands: Vec<Cand>,
     /// Properties that need to be re-applied.
@@ -420,6 +422,11 @@ pub struct OutgoingEvent {
 /// The maximum number of event dispatch rounds per update, guarding against
 /// `on event` handlers that endlessly emit new events.
 const MAX_EVENT_ROUNDS: usize = 64;
+
+/// The maximum number of `property-changed` and `target-changed` triggers
+/// fired per update, guarding against handlers that keep changing the
+/// property they watch.
+pub(crate) const MAX_PROPERTY_TRIGGERS: usize = 4096;
 
 /// The live state of a NekoMaid UI tree.
 pub(crate) struct Runtime {
@@ -471,6 +478,8 @@ pub(crate) struct Runtime {
     pub next_track: u32,
     /// Properties watched by `property-changed` that may have changed.
     pub prop_checks: Vec<(Id, PropId)>,
+    /// `property-changed` and `target-changed` triggers fired this update.
+    pub prop_fires: usize,
     /// Events for the engine.
     pub outgoing: Vec<OutgoingEvent>,
     /// Evaluation errors that were already reported.
@@ -520,6 +529,7 @@ impl Runtime {
             animating: Vec::new(),
             next_track: 0,
             prop_checks: Vec::new(),
+            prop_fires: 0,
             outgoing: Vec::new(),
             reported: HashSet::new(),
         };
@@ -883,6 +893,7 @@ impl Runtime {
 
     /// Advances animations and settles all pending changes.
     pub fn update(&mut self, dt: f32) {
+        self.prop_fires = 0;
         if !self.animating.is_empty() {
             self.tick_animations(dt);
         }

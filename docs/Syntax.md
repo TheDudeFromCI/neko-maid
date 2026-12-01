@@ -533,7 +533,7 @@ layout p {
 ```nekomaid
 on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
-  play <animation> [for <time>] [at <speed>] [loop <count>] [and play ...] [then play ... | then emit ...];
+  play <animation> [for <time>] [at <speed>] [loop <count>] [continue] [and play ...] [then play ... | then emit ...];
   emit <value> [if <condition>];
 }
 ```
@@ -547,7 +547,8 @@ on <trigger> [local <name>] [if <condition>] {
 | `changed(expr)`      | The value of the expression changes. Also `change(expr)`. | The new value |
 | `push(expr)`         | The list gets longer.                          | The last item         |
 | `animation-end`      | An animation of the element ends. Also `animation-end(name)` for one animation. | The animation name |
-| `property-changed(name)` | The property's [target](#targets) changes. Changes made by animations do not count. | The new target |
+| `property-changed(name)` | The property's shown value changes, including by animations. | The new value |
+| `target-changed(name)` | The property's [target](#targets) changes. Animations do not change targets. | The new target |
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.
@@ -631,6 +632,8 @@ The options of `play` can be given in any order:
   `at 0.5` half as fast. It does not change how long `for` lasts.
 - `loop <count>` plays exactly that many cycles, even if the animation does
   not normally loop.
+- `continue` does nothing if the animation is already running, instead of
+  restarting it. A finished animation that holds its last frame starts again.
 
 How long an animation plays before `then`:
 
@@ -711,7 +714,7 @@ animation settle {
 
 layout div {
   width: $hp * 100% target;
-  on property-changed(width) { play settle; }
+  on target-changed(width) { play settle; }
 }
 ```
 
@@ -739,10 +742,37 @@ animation keep-shape {
 }
 ```
 
-`on property-changed(name)` fires when a property's target changes, whether
-by a plain value or one marked `target`. Its `local` is the new target. Since
-changes made by animations do not count, an animation started there cannot
-trigger itself. The `target` flag can be combined with `inherit`, in either
+`on target-changed(name)` fires when a property's target changes, whether by
+a plain value or one marked `target`, and `on property-changed(name)` when its
+shown value changes, including on every frame an animation moves it. A plain
+value changes both. Their `local` is the new value.
+
+When a target changes often, such as a health bar that regenerates a little
+every frame, use `play ... continue` so the animation is not restarted on
+every change. Since `target` is read on every frame, the running animation
+still ends at the latest target:
+
+```nekomaid
+animation trail {
+  time: 0.8s;
+  keyframes {
+    0 { width: current; }
+    40% { width: current; }   // hold for a moment, then slide
+    100% { width: target; }
+  }
+}
+
+layout div {
+  width: $hp * 100% target;
+  on target-changed(width) { play trail continue; }
+}
+```
+
+Avoid playing an animation from `property-changed` of a property that the
+animation itself moves: it would restart on every frame. NekoMaid stops such
+loops and reports them.
+
+The `target` flag can be combined with `inherit`, in either
 order; children inherit the shown value.
 
 ## Imports

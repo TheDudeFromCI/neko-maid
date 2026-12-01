@@ -376,6 +376,7 @@ impl Parser {
     fn play(&mut self) -> PResult<PlayStmt> {
         let animation = self.ident("an animation name or `none`")?;
         let (mut duration, mut speed, mut loops) = (None, None, None);
+        let mut cont = false;
         loop {
             let span = self.span();
             if self.eat_word("for") {
@@ -393,6 +394,11 @@ impl Parser {
                     return Err(NekoError::new(span, "duplicate `loop` in `play`"));
                 }
                 loops = Some(self.expr()?);
+            } else if self.eat_word("continue") {
+                if cont {
+                    return Err(NekoError::new(span, "duplicate `continue` in `play`"));
+                }
+                cont = true;
             } else {
                 break;
             }
@@ -409,6 +415,7 @@ impl Parser {
             duration,
             speed,
             loops,
+            cont,
             and,
             then,
         })

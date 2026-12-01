@@ -161,6 +161,9 @@ pub struct PlayStmt {
     pub speed: Option<Expr>,
     /// The number of cycles to play. (`loop 2`)
     pub loops: Option<Expr>,
+    /// Whether to leave the animation alone if it is already running.
+    /// (`continue`)
+    pub cont: bool,
     /// A play statement started at the same time. (`and play ...`) When
     /// present, `then` belongs to it instead.
     pub and: Option<Box<PlayStmt>>,

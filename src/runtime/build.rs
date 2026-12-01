@@ -590,8 +590,12 @@ impl Runtime {
                     }
                 }
                 TriggerKind::PropertyChanged(p) => {
+                    let v = self.resolve(elem, *p).cloned().unwrap_or_default();
+                    self.elems[elem].prop_watch.push((*p, i as u16, false, v));
+                }
+                TriggerKind::TargetChanged(p) => {
                     let v = self.resolve_target(elem, *p).cloned().unwrap_or_default();
-                    self.elems[elem].prop_watch.push((*p, i as u16, v));
+                    self.elems[elem].prop_watch.push((*p, i as u16, true, v));
                 }
                 TriggerKind::ClassAdded(_)
                 | TriggerKind::ClassRemoved(_)

@@ -397,3 +397,9 @@ fn and_groups() {
     assert_eq!(c.and.as_deref().unwrap().animation.name, "d");
     assert!(parse("layout div { on load { play a and emit 1; } }").is_err());
 }
+
+#[test]
+fn play_continue_in_any_order() {
+    parse("layout div { on load { play a continue for 1s at 2; play b at 2 continue; } }").unwrap();
+    assert!(parse("layout div { on load { play a continue continue; } }").is_err());
+}
