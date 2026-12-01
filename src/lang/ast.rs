@@ -212,9 +212,8 @@ pub struct AnimationDef {
     pub name: Ident,
     /// Settings such as `time`, `loop` and `ease`.
     pub settings: Vec<PropAssign>,
-    /// The keyframes as `(position, properties)`, sorted by position.
-    /// Positions are not yet normalized; percentages are divided by 100.
-    pub keyframes: Vec<(f64, Vec<PropAssign>)>,
+    /// The keyframes as `(position, properties)`, in source order.
+    pub keyframes: Vec<(KeyframePos, Vec<PropAssign>)>,
     /// The location.
     pub span: Span,
 }
@@ -299,4 +298,13 @@ pub enum BinaryOp {
     And,
     /// `or` / `||`
     Or,
+}
+
+/// The position of a keyframe.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeyframePos {
+    /// A plain number, normalized against the other plain numbers.
+    Number(f64),
+    /// A percentage of the animation, from 0% to 100%.
+    Percent(f64),
 }

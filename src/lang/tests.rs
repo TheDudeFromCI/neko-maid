@@ -293,3 +293,10 @@ fn play_loop_count() {
     parse("layout div { on load { play a loop 3 at 2 for 5s; } }").unwrap();
     assert!(parse("layout div { on load { play a loop 1 loop 2; } }").is_err());
 }
+
+#[test]
+fn keyframe_percentages_must_be_in_range() {
+    let err = parse("animation a { keyframes { 150% { rotation: 0; } } }").unwrap_err();
+    assert!(err.message.contains("0% and 100%"), "{}", err.message);
+    parse("animation a { keyframes { 0 { rotation: 0; } 150 { rotation: 1; } } }").unwrap();
+}

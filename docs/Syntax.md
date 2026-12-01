@@ -541,10 +541,12 @@ animation spin {
 }
 ```
 
-Keyframe positions can use any scale. They are normalized so that the first
-keyframe is the start of the animation and the last keyframe is the end:
-`0, 5, 10` is the same as `0, 0.5, 1` or `0%, 50%, 100%`. Keyframes may be
-written in any order. Numbers, pixels,
+Keyframe positions are plain numbers or percentages. Plain numbers can use
+any scale: they are normalized so the smallest is the start of the animation
+and the largest is the end, so `0, 5, 10` is the same as `0, 0.5, 1`.
+Percentages are used as-is and must be between `0%` and `100%`, so
+`50%, 100%` holds the first value for the first half of the animation.
+Keyframes may be written in any order. Numbers, pixels,
 percentages and colors are interpolated; other values switch at the keyframe.
 Animated values override every other source of a property.
 

@@ -301,6 +301,11 @@ fn keyframes_are_normalized() {
     assert_eq!(positions(&kf("10 0 5")), vec![0.0, 0.5, 1.0]);
     assert_eq!(positions(&kf("0 0.25 1")), vec![0.0, 0.25, 1.0]);
     assert_eq!(positions(&kf("0% 50% 100%")), vec![0.0, 0.5, 1.0]);
+    // Percentages are not normalized.
+    assert_eq!(positions(&kf("50% 100%")), vec![0.5, 1.0]);
+    assert_eq!(positions(&kf("25% 75%")), vec![0.25, 0.75]);
+    // Plain numbers are normalized among themselves.
+    assert_eq!(positions(&kf("2 4 50%")), vec![0.0, 0.5, 1.0]);
     assert_eq!(positions(&kf("100 200 300 500")), vec![0.0, 0.25, 0.5, 1.0]);
     assert_eq!(positions(&kf("7")), vec![0.0]);
 }

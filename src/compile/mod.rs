@@ -1473,16 +1473,21 @@ impl Compiler {
                 }
             }
         }
-        // Keyframe positions are normalized so the first keyframe is at 0 and
-        // the last is at 1: `0, 5, 10` becomes `0, 0.5, 1`.
-        let first = a.keyframes.first().map(|k| k.0).unwrap_or(0.0);
-        let last = a.keyframes.last().map(|k| k.0).unwrap_or(0.0);
+        // Plain number positions are normalized so the smallest is at 0 and
+        // the largest is at 1: `0, 5, 10` becomes `0, 0.5, 1`. Percentages
+        // are already normalized and are used as-is.
+        let numbers = a.keyframes.iter().filter_map(|(p, _)| match p {
+            KeyframePos::Number(n) => Some(*n),
+            KeyframePos::Percent(_) => None,
+        });
+        let first = numbers.clone().fold(f64::INFINITY, f64::min);
+        let last = numbers.fold(f64::NEG_INFINITY, f64::max);
         let range = last - first;
         for (pos, props) in &a.keyframes {
-            let pos = if range > 0.0 {
-                (pos - first) / range
-            } else {
-                0.0
+            let pos = match *pos {
+                KeyframePos::Percent(p) => p / 100.0,
+                KeyframePos::Number(n) if range > 0.0 => (n - first) / range,
+                KeyframePos::Number(_) => 0.0,
             };
             let mut out = Vec::new();
             for p in props {
@@ -1491,6 +1496,8 @@ impl Compiler {
             }
             anim.keyframes.push((pos as f32, out));
         }
+        anim.keyframes
+            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         if anim.keyframes.is_empty() {
             return Err(NekoError::new(
                 a.span,

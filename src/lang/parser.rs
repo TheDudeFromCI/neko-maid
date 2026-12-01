@@ -515,8 +515,14 @@ impl Parser {
                 while !self.eat(&Tok::RBrace) {
                     let kspan = self.span();
                     let pos = match self.next().tok {
-                        Tok::Number(n) => n,
-                        Tok::Percent(n) => n / 100.0,
+                        Tok::Number(n) => KeyframePos::Number(n),
+                        Tok::Percent(n) if (0.0..=100.0).contains(&n) => KeyframePos::Percent(n),
+                        Tok::Percent(_) => {
+                            return Err(NekoError::new(
+                                kspan,
+                                "keyframe percentages must be between 0% and 100%",
+                            ));
+                        }
                         _ => {
                             return Err(NekoError::new(
                                 kspan,
@@ -539,8 +545,6 @@ impl Parser {
                 return Err(self.error_expected("`time`, `loop`, `ease`, `keyframes` or `}`"));
             }
         }
-        def.keyframes
-            .sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         Ok(def)
     }
 
