@@ -111,6 +111,9 @@ cargo run --example world_ui
   events from keyframes and with `then emit`.
 - Inherited properties: `opacity: $fade inherit;` passes a value down to
   every descendant that does not set its own.
+- Targets: `width: $hp * 100% target;` sets where a property should be, and
+  animations move it there with the `current` and `target` keywords.
+- Several animations per element, on separate tracks.
 - Common CSS property names, like `position`, `text-align` and
   `border-width`.
 - UI floating in the 3D world, such as name plates and health bars, with

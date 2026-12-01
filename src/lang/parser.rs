@@ -441,17 +441,33 @@ impl Parser {
         })
     }
 
-    /// Parses `name: value [inherit];`.
+    /// Parses `name: value [inherit] [target];`. The flags can be given in
+    /// any order.
     fn prop_assign(&mut self) -> PResult<PropAssign> {
         let name = self.ident("a property name")?;
         self.expect(&Tok::Colon)?;
         let value = self.expr()?;
-        let inherit = self.eat_word("inherit");
+        let (mut inherit, mut target) = (false, false);
+        loop {
+            let span = self.span();
+            let flag = if self.eat_word("inherit") {
+                &mut inherit
+            } else if self.eat_word("target") {
+                &mut target
+            } else {
+                break;
+            };
+            if *flag {
+                return Err(NekoError::new(span, "duplicate flag"));
+            }
+            *flag = true;
+        }
         self.expect(&Tok::Semi)?;
         Ok(PropAssign {
             name,
             value,
             inherit,
+            target,
         })
     }
 
@@ -534,6 +550,7 @@ impl Parser {
                     name,
                     value,
                     inherit: false,
+                    target: false,
                 });
             } else if self.eat_word("keyframes") {
                 self.expect(&Tok::LBrace)?;

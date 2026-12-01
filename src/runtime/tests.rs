@@ -854,3 +854,131 @@ layout div { on load { play loop loop 3; } }
     r.update(10.0);
     assert_eq!(outgoing(&mut r), vec![Value::from("tick")]);
 }
+
+#[test]
+fn target_values_wait_for_animations() {
+    let mut r = rt(r#"
+var w = 10px;
+animation settle {
+  time: 1s;
+  keyframes { 0 { width: current; } 1 { width: target; } }
+}
+layout div {
+  width: $w target;
+  on property-changed(width) local v { play settle; emit "now " + $v; }
+}
+"#);
+    let e = elems(&r)[0];
+    // A new element shows its target.
+    assert_eq!(get(&r, e, "width"), Value::Pixels(10.0));
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // Changing the target alone does not move the shown value; the trigger
+    // plays an animation that does.
+    let slot = r.program.global_index["w"];
+    r.set_global(slot, Value::Pixels(50.0));
+    r.settle();
+    assert_eq!(get(&r, e, "width"), Value::Pixels(10.0));
+    assert_eq!(
+        r.resolve_target(e, props::WIDTH),
+        Some(&Value::Pixels(50.0))
+    );
+    assert_eq!(outgoing(&mut r), vec![Value::from("now 50px")]);
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(30.0));
+
+    // `target` is read live, so the end point follows the target.
+    let slot = r.program.global_index["w"];
+    r.set_global(slot, Value::Pixels(90.0));
+    r.settle();
+    // ...and the trigger restarted the animation from what was shown.
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(60.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(90.0));
+
+    // Animations do not fire `property-changed`.
+    outgoing(&mut r);
+    r.update(1.0);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // After `play none`, the last animated value stays.
+    set(&mut r, "w", Value::Pixels(5.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(47.5));
+}
+
+#[test]
+fn plain_values_set_current_and_target() {
+    let mut r = rt(r#"
+var w = 10px;
+layout div {
+  width: $w target;
+  on event local e if $e == "set" { width: 30px; }
+  on event local e if $e == "aim" { width: 70px target; }
+}
+"#);
+    let e = elems(&r)[0];
+    r.emit(Value::from("set"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(30.0));
+    assert_eq!(
+        r.resolve_target(e, props::WIDTH),
+        Some(&Value::Pixels(30.0))
+    );
+    r.emit(Value::from("aim"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(30.0));
+    assert_eq!(
+        r.resolve_target(e, props::WIDTH),
+        Some(&Value::Pixels(70.0))
+    );
+}
+
+#[test]
+fn keyframes_read_other_targets() {
+    let mut r = rt(r#"
+animation fit {
+  time: 1s;
+  keyframes { 0 { height: target.width * 0.5; } 1 { height: target.width * 0.5; } }
+}
+layout div { width: 80px; on load { play fit; } }
+"#);
+    let e = elems(&r)[0];
+    r.update(0.25);
+    assert_eq!(get(&r, e, "height"), Value::Pixels(40.0));
+}
+
+#[test]
+fn tracks_play_together() {
+    let mut r = rt(r#"
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+animation grow { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation big { time: 1s; keyframes { 0 { scale: 5; } } }
+layout div {
+  on load { play spin; play grow; }
+  on event local e if $e == "big" { play big; }
+  on event local e if $e == "stop" { play none; }
+}
+"#);
+    let e = elems(&r)[0];
+    r.update(0.5);
+    // Two animations on different properties run at the same time.
+    assert_eq!(get(&r, e, "rotation"), Value::Number(180.0));
+    assert_eq!(get(&r, e, "scale"), Value::Number(1.5));
+
+    // The latest `play` wins a shared property, and the other keeps going.
+    r.emit(Value::from("big"));
+    r.update(0.25);
+    assert_eq!(get(&r, e, "scale"), Value::Number(5.0));
+    assert_eq!(get(&r, e, "rotation"), Value::Number(270.0));
+    // `grow` finished and is fully covered by `big`, so it is gone.
+    r.update(1.0);
+    assert_eq!(r.elems[e].tracks.len(), 2);
+
+    r.emit(Value::from("stop"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "scale"), Value::Null);
+    assert_eq!(get(&r, e, "rotation"), Value::Null);
+    assert!(r.elems[e].tracks.is_empty());
+}

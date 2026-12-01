@@ -17,6 +17,14 @@ pub(crate) struct VarRef {
     pub slot: u16,
 }
 
+/// The frame of [`VarRef`]s to `target.<property>` in keyframes. The slot is
+/// the property id.
+pub(crate) const TARGET_FRAME: u32 = u32::MAX;
+
+/// The frame of [`VarRef`]s to `current.<property>` in keyframes. The slot
+/// is the property id.
+pub(crate) const CURRENT_FRAME: u32 = u32::MAX - 1;
+
 /// A node of a compiled expression tree.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum ENode {

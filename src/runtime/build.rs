@@ -15,6 +15,8 @@ struct Fwd {
     fields: Vec<(PropId, BSrc)>,
     /// The forwarded properties marked `inherit`.
     inherit: SmallVec<[PropId; 2]>,
+    /// The forwarded properties marked `target`.
+    target: SmallVec<[PropId; 2]>,
     /// Forwarded classes.
     classes: Vec<(u16, Option<BSrc>)>,
     /// Forwarded triggers.
@@ -331,6 +333,9 @@ impl Runtime {
             if tpl.inherit.contains(p) {
                 fwd.inherit.push(*p);
             }
+            if tpl.target.contains(p) {
+                fwd.target.push(*p);
+            }
         }
         for (c, cond) in &tpl.classes {
             let b = cond.as_ref().map(|c| self.bind(c, frame));
@@ -360,6 +365,7 @@ impl Runtime {
                     if let Some(pos) = fwd.fields.iter().position(|(p, _)| p == name) {
                         usages[i] = Some(fwd.fields.remove(pos).1);
                         fwd.inherit.retain(|p| p != name);
+                        fwd.target.retain(|p| p != name);
                     } else if let Some((_, src)) =
                         tpl.inputs.iter().find(|(idx, _)| *idx as usize == i)
                     {
@@ -470,8 +476,13 @@ impl Runtime {
             overrides: Vec::new(),
             inherit_fields: fwd.inherit,
             inherit_overrides: SmallVec::new(),
+            target_fields: fwd.target,
+            target_overrides: SmallVec::new(),
+            held: Vec::new(),
             anim_values: Vec::new(),
-            anim: None,
+            anim_inherit: SmallVec::new(),
+            tracks: Vec::new(),
+            prop_watch: SmallVec::new(),
             cands: Vec::new(),
             dirty: SmallVec::new(),
             in_dirty_list: false,
@@ -577,6 +588,10 @@ impl Runtime {
                     if let Some(c) = watched {
                         self.add_effect(c, Effect::Trigger(elem, i as u16));
                     }
+                }
+                TriggerKind::PropertyChanged(p) => {
+                    let v = self.resolve_target(elem, *p).cloned().unwrap_or_default();
+                    self.elems[elem].prop_watch.push((*p, i as u16, v));
                 }
                 TriggerKind::ClassAdded(_)
                 | TriggerKind::ClassRemoved(_)

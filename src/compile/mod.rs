@@ -14,7 +14,7 @@ use bevy::platform::collections::HashMap;
 pub(crate) mod expr;
 pub mod props;
 
-use expr::{CExpr, ENode, ExprSrc, VarRef, find_builtin, fold};
+use expr::{CExpr, CURRENT_FRAME, ENode, ExprSrc, TARGET_FRAME, VarRef, find_builtin, fold};
 use props::{InteractionKind, KNOWN_PROPS, NativeKind, PropId, native_class};
 
 use crate::lang::ast::*;
@@ -96,6 +96,8 @@ pub(crate) struct ElemTpl {
     pub fields: Vec<(PropId, ExprSrc)>,
     /// The fields marked `inherit`.
     pub inherit: Vec<PropId>,
+    /// The fields marked `target`.
+    pub target: Vec<PropId>,
     /// Widget input assignments, for widget usages.
     pub inputs: Vec<(u16, ExprSrc)>,
     /// Classes.
@@ -148,6 +150,8 @@ pub(crate) struct StyleTpl {
     pub input_of: Vec<Option<u16>>,
     /// The properties marked `inherit`.
     pub inherit: Vec<PropId>,
+    /// The properties marked `target`.
+    pub target: Vec<PropId>,
     /// The targeted custom widget, if any.
     pub widget: Option<u32>,
 }
@@ -188,6 +192,8 @@ pub(crate) enum TriggerKind {
     Push(ExprSrc),
     /// `on animation-end[(name)]`
     AnimationEnd(Option<u32>),
+    /// `on property-changed(name)`
+    PropertyChanged(PropId),
 }
 
 /// A compiled `on` block.
@@ -208,10 +214,19 @@ pub(crate) struct TriggerTpl {
 pub(crate) enum ActionTpl {
     /// `play ...`
     Play(PlayTpl),
-    /// `prop: value [inherit];`
-    Set(PropId, ExprSrc, bool),
+    /// `prop: value [inherit] [target];`
+    Set(PropId, ExprSrc, PropFlags),
     /// `emit value [if cond];`
     Emit(ExprSrc, Option<ExprSrc>),
+}
+
+/// The flags of a property assignment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct PropFlags {
+    /// `inherit`
+    pub inherit: bool,
+    /// `target`
+    pub target: bool,
 }
 
 /// A compiled `play` statement.
@@ -284,6 +299,8 @@ pub struct Program {
     pub(crate) max_selector_depth: usize,
     /// Whether each property is marked `inherit` anywhere, by id.
     pub(crate) inherit_props: Vec<bool>,
+    /// Whether each property is marked `target` anywhere, by id.
+    pub(crate) target_props: Vec<bool>,
 }
 
 impl Program {
@@ -360,6 +377,9 @@ struct Compiler {
     name_index: HashMap<Arc<str>, u16>,
     /// Whether we are compiling the inside of a widget definition.
     in_widget: bool,
+    /// The property of the keyframe value being compiled, which enables
+    /// `current` and `target`.
+    keyframe_prop: Option<PropId>,
 }
 
 impl Default for Compiler {
@@ -382,6 +402,7 @@ impl Default for Compiler {
                 selector_classes: Vec::new(),
                 max_selector_depth: 0,
                 inherit_props: Vec::new(),
+                target_props: Vec::new(),
             },
             scopes: Vec::new(),
             widgets: HashMap::new(),
@@ -390,6 +411,7 @@ impl Default for Compiler {
             class_index: HashMap::new(),
             name_index: HashMap::new(),
             in_widget: false,
+            keyframe_prop: None,
         };
         for p in KNOWN_PROPS {
             c.prop(p);
@@ -426,11 +448,12 @@ impl Compiler {
 
     /// Records that a property is marked `inherit` somewhere.
     fn mark_inherit(&mut self, id: PropId) {
-        let list = &mut self.prog.inherit_props;
-        if list.len() <= id.0 as usize {
-            list.resize(id.0 as usize + 1, false);
-        }
-        list[id.0 as usize] = true;
+        set_flag(&mut self.prog.inherit_props, id);
+    }
+
+    /// Records that a property is marked `target` somewhere.
+    fn mark_target(&mut self, id: PropId) {
+        set_flag(&mut self.prog.target_props, id);
     }
 
     /// Interns a class name.
@@ -631,8 +654,9 @@ impl Compiler {
             self.prog.max_selector_depth = self.prog.max_selector_depth.max(s.chain.len());
         }
 
-        // Grown as `inherit` is found while compiling.
+        // Grown as flags are found while compiling.
         self.prog.inherit_props.resize(self.prog.props.len(), false);
+        self.prog.target_props.resize(self.prog.props.len(), false);
 
         Ok(())
     }
@@ -1043,7 +1067,7 @@ impl Compiler {
         if frame.is_some() {
             self.scopes.pop();
         }
-        let (fields, inherit, inputs, classes, triggers, emits, children) = result?;
+        let (fields, (inherit, target), inputs, classes, triggers, emits, children) = result?;
 
         Ok(ElemTpl {
             kind,
@@ -1053,6 +1077,7 @@ impl Compiler {
             intrinsic_slot,
             fields,
             inherit,
+            target,
             inputs,
             classes,
             triggers,
@@ -1075,7 +1100,7 @@ impl Compiler {
     ) -> Result<
         (
             Vec<(PropId, ExprSrc)>,
-            Vec<PropId>,
+            (Vec<PropId>, Vec<PropId>),
             Vec<(u16, ExprSrc)>,
             Vec<(u16, Option<ExprSrc>)>,
             Vec<Arc<TriggerTpl>>,
@@ -1095,6 +1120,7 @@ impl Compiler {
 
         let mut fields: Vec<(PropId, ExprSrc)> = Vec::new();
         let mut inherit: Vec<PropId> = Vec::new();
+        let mut target: Vec<PropId> = Vec::new();
         let mut inputs: Vec<(u16, ExprSrc)> = Vec::new();
         let mut classes = Vec::new();
         let mut triggers = Vec::new();
@@ -1107,11 +1133,11 @@ impl Compiler {
                     let id = self.prop(&p.name.name);
                     let e = self.expr(&p.value)?;
                     if let Some(idx) = info.and_then(|i| i.inputs.iter().position(|x| *x == id)) {
-                        if p.inherit {
+                        if p.inherit || p.target {
                             return Err(NekoError::new(
                                 p.name.span,
                                 format!(
-                                    "`{}` is an input of `{}`, and inputs cannot be inherited",
+                                    "`{}` is an input of `{}`, and inputs cannot be marked `inherit` or `target`",
                                     p.name.name, l.widget.name
                                 ),
                             ));
@@ -1132,6 +1158,11 @@ impl Compiler {
                         if p.inherit {
                             inherit.push(id);
                             self.mark_inherit(id);
+                        }
+                        target.retain(|i| *i != id);
+                        if p.target {
+                            target.push(id);
+                            self.mark_target(id);
                         }
                     }
                 }
@@ -1209,7 +1240,15 @@ impl Compiler {
         }
 
         fields.sort_by_key(|(id, _)| *id);
-        Ok((fields, inherit, inputs, classes, triggers, emits, children))
+        Ok((
+            fields,
+            (inherit, target),
+            inputs,
+            classes,
+            triggers,
+            emits,
+            children,
+        ))
     }
 
     /// Compiles an `on` block.
@@ -1260,6 +1299,17 @@ impl Compiler {
             "class-removed" => TriggerKind::ClassRemoved(class_arg(self)?),
             "changed" | "change" => TriggerKind::Changed(expr_arg(self)?),
             "push" => TriggerKind::Push(expr_arg(self)?),
+            "property-changed" => match t.arg.as_ref().map(|a| &a.kind) {
+                Some(ExprKind::Lit(Value::String(name))) => {
+                    TriggerKind::PropertyChanged(self.prop(name))
+                }
+                _ => {
+                    return Err(NekoError::new(
+                        t.kind.span,
+                        "`property-changed` expects a property name, such as `property-changed(width)`",
+                    ));
+                }
+            },
             "animation-end" => match t.arg.as_ref().map(|a| &a.kind) {
                 None => TriggerKind::AnimationEnd(None),
                 Some(ExprKind::Lit(Value::String(name))) => match self.animations.get(&**name) {
@@ -1282,7 +1332,7 @@ impl Compiler {
                 return Err(NekoError::new(
                     t.kind.span,
                     format!(
-                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push or animation-end"
+                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end or property-changed"
                     ),
                 ));
             }
@@ -1313,7 +1363,14 @@ impl Compiler {
                         if p.inherit {
                             self.mark_inherit(id);
                         }
-                        ActionTpl::Set(id, self.expr(&p.value)?, p.inherit)
+                        if p.target {
+                            self.mark_target(id);
+                        }
+                        let flags = PropFlags {
+                            inherit: p.inherit,
+                            target: p.target,
+                        };
+                        ActionTpl::Set(id, self.expr(&p.value)?, flags)
                     }
                     Action::Emit(e) => {
                         let (value, cond) = self.emit_action(e)?;
@@ -1501,27 +1558,34 @@ impl Compiler {
 
             let mut props: Vec<(PropId, ExprSrc)> = Vec::new();
             let mut inherit: Vec<PropId> = Vec::new();
+            let mut target: Vec<PropId> = Vec::new();
             for item in &s.body {
                 if let StyleItem::Prop(p) = item {
                     let id = self.prop(&p.name.name);
                     let e = self.expr(&p.value)?;
                     props.retain(|(i, _)| *i != id);
                     props.push((id, e));
+                    if (p.inherit || p.target)
+                        && let Some(w) = &widget
+                        && w.inputs.contains(&id)
+                    {
+                        return Err(NekoError::new(
+                            p.name.span,
+                            format!(
+                                "`{}` is an input of `{}`, and inputs cannot be marked `inherit` or `target`",
+                                p.name.name, w.name
+                            ),
+                        ));
+                    }
                     inherit.retain(|i| *i != id);
                     if p.inherit {
-                        if let Some(w) = &widget
-                            && w.inputs.contains(&id)
-                        {
-                            return Err(NekoError::new(
-                                p.name.span,
-                                format!(
-                                    "`{}` is an input of `{}`, and inputs cannot be inherited",
-                                    p.name.name, w.name
-                                ),
-                            ));
-                        }
                         inherit.push(id);
                         self.mark_inherit(id);
+                    }
+                    target.retain(|i| *i != id);
+                    if p.target {
+                        target.push(id);
+                        self.mark_target(id);
                     }
                 }
             }
@@ -1544,6 +1608,7 @@ impl Compiler {
                     props,
                     input_of,
                     inherit,
+                    target,
                     widget: widget.map(|w| w.id),
                 });
             }
@@ -1605,7 +1670,16 @@ impl Compiler {
             let mut out = Vec::new();
             for p in &kf.props {
                 let id = self.prop(&p.name.name);
-                out.push((id, self.expr(&p.value)?));
+                if p.target {
+                    return Err(NekoError::new(
+                        p.name.span,
+                        "keyframes cannot use the `target` flag; use the `target` keyword to read a property's target",
+                    ));
+                }
+                self.keyframe_prop = Some(id);
+                let e = self.expr(&p.value);
+                self.keyframe_prop = None;
+                out.push((id, e?));
                 if p.inherit && !anim.inherit.contains(&id) {
                     anim.inherit.push(id);
                     self.mark_inherit(id);
@@ -1655,6 +1729,33 @@ impl Compiler {
 
     /// Compiles an expression tree, collecting variable references.
     fn enode(&mut self, e: &Expr, refs: &mut Vec<VarRef>) -> Result<ENode, NekoError> {
+        // `current`, `target`, `current.<prop>` and `target.<prop>` in
+        // keyframes.
+        if let Some(kp) = self.keyframe_prop {
+            let special = |e: &Expr| match &e.kind {
+                ExprKind::Lit(Value::String(s)) if &**s == "current" => Some(CURRENT_FRAME),
+                ExprKind::Lit(Value::String(s)) if &**s == "target" => Some(TARGET_FRAME),
+                _ => None,
+            };
+            let found = match &e.kind {
+                ExprKind::Field(inner, name) => special(inner).map(|f| (f, self.prop(name))),
+                _ => special(e).map(|f| (f, kp)),
+            };
+            if let Some((frame, prop)) = found {
+                let r = VarRef {
+                    frame,
+                    slot: prop.0,
+                };
+                let idx = match refs.iter().position(|x| *x == r) {
+                    Some(i) => i,
+                    None => {
+                        refs.push(r);
+                        refs.len() - 1
+                    }
+                };
+                return Ok(ENode::Ref(idx as u16));
+            }
+        }
         Ok(match &e.kind {
             ExprKind::Lit(v) => ENode::Const(v.clone()),
             ExprKind::Var(name) => {
@@ -1733,6 +1834,14 @@ impl Compiler {
             }
         })
     }
+}
+
+/// Sets a per-property flag, growing the list as needed.
+fn set_flag(list: &mut Vec<bool>, id: PropId) {
+    if list.len() <= id.0 as usize {
+        list.resize(id.0 as usize + 1, false);
+    }
+    list[id.0 as usize] = true;
 }
 
 /// Collects the outputs declared within a widget body, including those nested

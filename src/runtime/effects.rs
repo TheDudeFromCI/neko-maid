@@ -2,7 +2,9 @@
 
 use super::arena::Id;
 use super::*;
-use crate::compile::expr::interpolate;
+use smallvec::SmallVec;
+
+use crate::compile::expr::{CURRENT_FRAME, ExprSrc, TARGET_FRAME, eval, interpolate};
 use crate::compile::{ActionTpl, ThenTpl, TriggerKind};
 
 impl Runtime {
@@ -99,7 +101,7 @@ impl Runtime {
         let entity = self.elems[elem].entity;
         for a in &t.tpl.actions {
             match a {
-                ActionTpl::Set(p, src, inherit) => {
+                ActionTpl::Set(p, src, flags) => {
                     let v = self.eval_in(src, t.frame, argb);
                     let Some(e) = self.elems.get_mut(elem) else {
                         return;
@@ -109,8 +111,12 @@ impl Runtime {
                         None => e.overrides.push((*p, v)),
                     }
                     e.inherit_overrides.retain(|q| q != p);
-                    if *inherit {
+                    if flags.inherit {
                         e.inherit_overrides.push(*p);
+                    }
+                    e.target_overrides.retain(|q| q != p);
+                    if flags.target {
+                        e.target_overrides.push(*p);
                     }
                     self.mark_prop_dirty(elem, *p);
                 }
@@ -165,30 +171,6 @@ impl Runtime {
         }
     }
 
-    /// Runs the next steps of a `play ... then ...` chain: emits run at once
-    /// and the next animation starts. Returns whether an animation started.
-    fn continue_chain(&mut self, elem: Id, mut queue: VecDeque<ChainStep>) -> bool {
-        while let Some(step) = queue.pop_front() {
-            match step {
-                ChainStep::Play(p) => {
-                    self.begin_anim(elem, p, queue);
-                    return true;
-                }
-                ChainStep::Emit {
-                    value,
-                    cond,
-                    frame,
-                    arg,
-                } => {
-                    let entity = self.elems.get(elem).and_then(|e| e.entity);
-                    let arg = arg.as_ref().map(|(f, v)| (*f, v));
-                    self.emit_from(entity, &value, cond.as_ref(), frame, arg);
-                }
-            }
-        }
-        false
-    }
-
     /// Dispatches an event to all `on event` handlers.
     pub(super) fn dispatch_event(&mut self, value: Value) {
         let mut handlers = std::mem::take(&mut self.event_handlers);
@@ -212,92 +194,132 @@ impl Runtime {
         let mut cur = Some(play);
         let mut then: Option<&ThenTpl> = None;
         loop {
-            let Some(p) = cur.take() else {
-                match then.take() {
-                    None => break,
-                    Some(ThenTpl::Play(p)) => cur = Some(p),
-                    Some(ThenTpl::Emit(value, cond, next)) => {
-                        queue.push_back(ChainStep::Emit {
-                            value: value.clone(),
-                            cond: cond.clone(),
-                            frame,
-                            arg: arg.map(|(f, v)| (f, v.clone())),
-                        });
-                        then = next.as_deref();
-                    }
-                }
+            if let Some(p) = cur.take() {
+                let step = self.play_step(p, frame, arg);
+                queue.push_back(ChainStep::Play(step));
+                then = p.then.as_deref();
                 continue;
-            };
-            let limit = p
-                .duration
-                .as_ref()
-                .and_then(|d| self.eval_in(d, frame, arg).as_f32());
-            let speed = match &p.speed {
-                Some(s) => {
-                    let v = self.eval_in(s, frame, arg);
-                    match v.as_f32() {
-                        Some(n) if n >= 0.0 => n,
-                        _ => {
-                            self.report(format!("`at` expects a speed of 0 or more, found {v}"));
-                            1.0
-                        }
-                    }
+            }
+            match then.take() {
+                None => break,
+                Some(ThenTpl::Play(p)) => cur = Some(p),
+                Some(ThenTpl::Emit(value, cond, next)) => {
+                    queue.push_back(ChainStep::Emit {
+                        value: value.clone(),
+                        cond: cond.clone(),
+                        frame,
+                        arg: arg.map(|(f, v)| (f, v.clone())),
+                    });
+                    then = next.as_deref();
                 }
-                None => 1.0,
-            };
-            let loops = match &p.loops {
-                Some(l) => {
-                    let v = self.eval_in(l, frame, arg);
-                    match v.as_f32() {
-                        Some(n) if n >= 0.0 => Some(n),
-                        _ => {
-                            self.report(format!(
-                                "`loop` expects a number of loops of 0 or more, found {v}"
-                            ));
-                            None
-                        }
-                    }
-                }
-                None => None,
-            };
-            queue.push_back(ChainStep::Play(PlayStep {
-                anim: p.anim,
-                limit,
-                speed,
-                loops,
-            }));
-            then = p.then.as_deref();
+            }
         }
-        self.continue_chain(elem, queue);
+        if let Some((step, rest)) = self.next_play(elem, queue) {
+            self.begin_track(elem, step, rest);
+        }
     }
 
-    /// Starts an animation, replacing any running one.
-    fn begin_anim(&mut self, elem: Id, step: PlayStep, queue: VecDeque<ChainStep>) {
+    /// Evaluates the options of one `play` of a chain.
+    fn play_step(&mut self, p: &PlayTpl, frame: Id, arg: Option<(u32, &Value)>) -> PlayStep {
+        let limit = p
+            .duration
+            .as_ref()
+            .and_then(|d| self.eval_in(d, frame, arg).as_f32());
+        let speed = match &p.speed {
+            Some(s) => {
+                let v = self.eval_in(s, frame, arg);
+                match v.as_f32() {
+                    Some(n) if n >= 0.0 => n,
+                    _ => {
+                        self.report(format!("`at` expects a speed of 0 or more, found {v}"));
+                        1.0
+                    }
+                }
+            }
+            None => 1.0,
+        };
+        let loops = match &p.loops {
+            Some(l) => {
+                let v = self.eval_in(l, frame, arg);
+                match v.as_f32() {
+                    Some(n) if n >= 0.0 => Some(n),
+                    _ => {
+                        self.report(format!(
+                            "`loop` expects a number of loops of 0 or more, found {v}"
+                        ));
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
+        PlayStep {
+            anim: p.anim,
+            limit,
+            speed,
+            loops,
+        }
+    }
+
+    /// Runs the steps of a `play ... then ...` chain up to the next
+    /// animation, emitting events on the way. Returns that animation and the
+    /// steps after it.
+    fn next_play(
+        &mut self,
+        elem: Id,
+        mut queue: VecDeque<ChainStep>,
+    ) -> Option<(PlayStep, VecDeque<ChainStep>)> {
+        while let Some(step) = queue.pop_front() {
+            match step {
+                ChainStep::Play(p) => return Some((p, queue)),
+                ChainStep::Emit {
+                    value,
+                    cond,
+                    frame,
+                    arg,
+                } => {
+                    let entity = self.elems.get(elem).and_then(|e| e.entity);
+                    let arg = arg.as_ref().map(|(f, v)| (*f, v));
+                    self.emit_from(entity, &value, cond.as_ref(), frame, arg);
+                }
+            }
+        }
+        None
+    }
+
+    /// Finds a track of an element by id.
+    fn track_index(&self, elem: Id, id: u32) -> Option<usize> {
+        self.elems.get(elem)?.tracks.iter().position(|t| t.id == id)
+    }
+
+    /// Starts an animation on a new track. `play none` stops every track.
+    fn begin_track(&mut self, elem: Id, step: PlayStep, queue: VecDeque<ChainStep>) {
         let PlayStep {
             anim,
             limit,
             speed,
             loops,
         } = step;
-        let Some(e) = self.elems.get_mut(elem) else {
+        if !self.elems.contains(elem) {
             return;
-        };
-
-        // Clear the previous animation's values.
-        let old = std::mem::take(&mut e.anim_values);
-        for (p, _) in old {
-            self.mark_prop_dirty(elem, p);
         }
-
-        if anim.is_none() && limit.is_none() {
-            self.elems[elem].anim = None;
-            self.continue_chain(elem, queue);
-            return;
+        if anim.is_none() {
+            self.elems[elem].tracks.clear();
+            if limit.is_none() {
+                self.update_anim_values(elem);
+                if let Some((next, rest)) = self.next_play(elem, queue) {
+                    self.begin_track(elem, next, rest);
+                }
+                return;
+            }
         }
 
         let program = self.program.clone();
         let global = self.global_frame;
+        let id = self.next_track;
+        self.next_track = self.next_track.wrapping_add(1);
         let mut state = AnimState {
+            id,
             anim,
             elapsed: 0.0,
             real: 0.0,
@@ -307,6 +329,7 @@ impl Runtime {
             looping: false,
             ease: Ease::Linear,
             keyframes: Vec::new(),
+            values: Vec::new(),
             limit,
             queue,
             finished: false,
@@ -327,35 +350,330 @@ impl Runtime {
                 Some("ease-in-out") | Some("in-out") | Some("ease") => Ease::InOut,
                 _ => Ease::Linear,
             };
+            // `current` is read before an earlier run of the same animation
+            // is replaced, so a restarted animation continues from what is
+            // shown.
             for (pos, props) in &tpl.keyframes {
                 let mut vals = Vec::with_capacity(props.len());
                 for (p, src) in props {
-                    vals.push((*p, self.eval_in(src, global, None)));
+                    vals.push((*p, self.keyframe_value(elem, src)));
                 }
                 state.keyframes.push((*pos, vals));
             }
             state.inherit = tpl.inherit.clone();
+            self.elems[elem].tracks.retain(|t| t.anim != Some(a));
         }
-        self.elems[elem].anim = Some(state);
+        self.elems[elem].tracks.push(state);
         self.animating.push(elem);
-        self.sample_anim(elem);
-        self.keyframe_emits(elem);
+        self.sample_track(elem, id);
+        self.update_anim_values(elem);
+        self.keyframe_emits(elem, id);
     }
 
-    /// Runs the keyframe emits that the animation passed since the last call.
-    fn keyframe_emits(&mut self, elem: Id) {
+    /// Evaluates a keyframe value when its track starts. Values that read
+    /// `target` are kept live, with their other references captured now.
+    fn keyframe_value(&mut self, elem: Id, src: &ExprSrc) -> KfVal {
+        let e = match src {
+            ExprSrc::Const(v) => return KfVal::Fixed(v.clone()),
+            ExprSrc::Dyn(e) => e.clone(),
+        };
+        let mut live = false;
+        let mut vals: SmallVec<[Value; 4]> = SmallVec::new();
+        for r in &e.refs {
+            vals.push(match r.frame {
+                TARGET_FRAME => {
+                    live = true;
+                    Value::Null
+                }
+                CURRENT_FRAME => self
+                    .resolve(elem, PropId(r.slot))
+                    .cloned()
+                    .unwrap_or_default(),
+                _ => self
+                    .lookup(self.global_frame, r.frame, r.slot)
+                    .and_then(|c| self.cells.get(c))
+                    .map(|c| c.value.clone())
+                    .unwrap_or_default(),
+            });
+        }
+        let kf = KfVal::Live(e, vals);
+        if live {
+            return kf;
+        }
+        match self.keyframe_get(elem, &kf) {
+            Ok(v) => KfVal::Fixed(v),
+            Err(err) => {
+                self.report(err);
+                KfVal::Fixed(Value::Null)
+            }
+        }
+    }
+
+    /// Computes a keyframe value, reading `target` now.
+    fn keyframe_get(&self, elem: Id, v: &KfVal) -> Result<Value, String> {
+        match v {
+            KfVal::Fixed(v) => Ok(v.clone()),
+            KfVal::Live(e, vals) => eval(&e.root, &|i| {
+                let r = e.refs[i as usize];
+                if r.frame == TARGET_FRAME {
+                    self.resolve_target(elem, PropId(r.slot))
+                        .cloned()
+                        .unwrap_or_default()
+                } else {
+                    vals[i as usize].clone()
+                }
+            }),
+        }
+    }
+
+    /// Advances all running animation tracks.
+    pub(super) fn tick_animations(&mut self, dt: f32) {
+        let mut list = std::mem::take(&mut self.animating);
+        list.sort_unstable();
+        list.dedup();
+        let mut keep = Vec::with_capacity(list.len());
+        for e in list {
+            let Some(el) = self.elems.get_mut(e) else {
+                continue;
+            };
+            let mut ids: SmallVec<[u32; 2]> = SmallVec::new();
+            for t in el.tracks.iter_mut() {
+                if !t.finished || t.limit.is_some() {
+                    t.elapsed += dt * t.speed;
+                    t.real += dt;
+                    ids.push(t.id);
+                }
+            }
+            for id in ids {
+                self.tick_track(e, id);
+            }
+            self.update_anim_values(e);
+            if self
+                .elems
+                .get(e)
+                .is_some_and(|el| el.tracks.iter().any(|t| !t.finished || t.limit.is_some()))
+            {
+                keep.push(e);
+            }
+        }
+        keep.append(&mut self.animating);
+        keep.sort_unstable();
+        keep.dedup();
+        self.animating = keep;
+    }
+
+    /// Advances one track: emits, `for` limits, sampling and its end.
+    fn tick_track(&mut self, elem: Id, id: u32) {
+        self.keyframe_emits(elem, id);
+        let Some(i) = self.track_index(elem, id) else {
+            return;
+        };
+        let t = &self.elems[elem].tracks[i];
+        if let Some(limit) = t.limit
+            && t.real >= limit
+        {
+            let (anim, queue) = (t.anim, t.queue.clone());
+            self.elems[elem].tracks.remove(i);
+            if let Some((next, rest)) = self.next_play(elem, queue) {
+                self.begin_track(elem, next, rest);
+            }
+            if let Some(anim) = anim {
+                self.fire_anim_end(elem, anim);
+            }
+            return;
+        }
+
+        self.sample_track(elem, id);
+        let Some(i) = self.track_index(elem, id) else {
+            return;
+        };
+        let t = &mut self.elems[elem].tracks[i];
+        // Animations end after `loop n` cycles, or after one cycle if they
+        // do not loop. With `for`, they hold their last frame until it ends.
+        let end = match t.cycles {
+            Some(n) => Some(n * t.time),
+            None if !t.looping => Some(t.time),
+            None => None,
+        };
+        if end.is_some_and(|end| t.elapsed >= end)
+            && let Some(anim) = t.anim
+            && t.limit.is_none()
+        {
+            // Finished: hold the last frame, or continue with `then`.
+            t.finished = true;
+            let queue = std::mem::take(&mut t.queue);
+            if let Some((next, rest)) = self.next_play(elem, queue) {
+                if let Some(i) = self.track_index(elem, id) {
+                    self.elems[elem].tracks.remove(i);
+                }
+                self.begin_track(elem, next, rest);
+            }
+            self.fire_anim_end(elem, anim);
+        }
+    }
+
+    /// Writes the current frame of a track into its values.
+    fn sample_track(&mut self, elem: Id, id: u32) {
+        let Some(i) = self.track_index(elem, id) else {
+            return;
+        };
+        let a = &self.elems[elem].tracks[i];
+        if a.anim.is_none() || a.keyframes.is_empty() {
+            return;
+        }
+        let mut t = a.elapsed / a.time;
+        t = match a.cycles {
+            // The last frame of the final cycle.
+            Some(n) if t >= n => {
+                if n > 0.0 && n.fract() == 0.0 {
+                    1.0
+                } else {
+                    n.fract()
+                }
+            }
+            Some(_) => t.fract(),
+            None if a.looping => t.fract(),
+            None => t.min(1.0),
+        };
+        t = ease(a.ease, t);
+
+        let mut props: SmallVec<[PropId; 8]> = SmallVec::new();
+        for (_, kf) in &a.keyframes {
+            for (p, _) in kf {
+                if !props.contains(p) {
+                    props.push(*p);
+                }
+            }
+        }
+        let mut out = Vec::with_capacity(props.len());
+        let mut errors = Vec::new();
+        let mut get = |v: &KfVal| match self.keyframe_get(elem, v) {
+            Ok(v) => v,
+            Err(err) => {
+                errors.push(err);
+                Value::Null
+            }
+        };
+        for p in props {
+            fn find(k: &(f32, Vec<(PropId, KfVal)>), p: PropId) -> Option<(f32, &KfVal)> {
+                k.1.iter().find(|(q, _)| *q == p).map(|(_, v)| (k.0, v))
+            }
+            let prev = a
+                .keyframes
+                .iter()
+                .rev()
+                .filter(|k| k.0 <= t)
+                .find_map(|k| find(k, p));
+            let next = a
+                .keyframes
+                .iter()
+                .filter(|k| k.0 >= t)
+                .find_map(|k| find(k, p));
+            let v = match (prev, next) {
+                (Some((p0, a0)), Some((p1, a1))) => {
+                    let lt = if p1 > p0 { (t - p0) / (p1 - p0) } else { 1.0 };
+                    interpolate(&get(a0), &get(a1), lt)
+                }
+                (Some((_, v)), None) | (None, Some((_, v))) => get(v),
+                (None, None) => continue,
+            };
+            out.push((p, v));
+        }
+        self.elems[elem].tracks[i].values = out;
+        for err in errors {
+            self.report(err);
+        }
+    }
+
+    /// Merges the values of all tracks, the latest track winning, and marks
+    /// the properties that changed. Properties showing a held value keep the
+    /// animated value once the animation lets go of them.
+    fn update_anim_values(&mut self, elem: Id) {
+        let Some(e) = self.elems.get(elem) else {
+            return;
+        };
+        let mut merged: Vec<(PropId, Value)> = Vec::new();
+        let mut inherit: SmallVec<[PropId; 2]> = SmallVec::new();
+        for t in &e.tracks {
+            for (p, v) in &t.values {
+                if v.is_null() {
+                    continue;
+                }
+                match merged.iter_mut().find(|(q, _)| q == p) {
+                    Some(m) => m.1 = v.clone(),
+                    None => merged.push((*p, v.clone())),
+                }
+                inherit.retain(|q| q != p);
+                if t.inherit.contains(p) {
+                    inherit.push(*p);
+                }
+            }
+        }
+
+        // Finished tracks that are fully covered by newer tracks are gone
+        // for good.
+        let covered: SmallVec<[u32; 2]> = e
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(i, t)| {
+                t.finished
+                    && t.queue.is_empty()
+                    && t.values.iter().all(|(p, _)| {
+                        e.tracks[i + 1..]
+                            .iter()
+                            .any(|u| u.values.iter().any(|(q, _)| q == p))
+                    })
+            })
+            .map(|(_, t)| t.id)
+            .collect();
+
+        let mut changed: SmallVec<[PropId; 8]> = SmallVec::new();
+        for (p, v) in &e.anim_values {
+            let now = merged.iter().find(|(q, _)| q == p).map(|(_, v)| v);
+            if now != Some(v) || inherit.contains(p) != e.anim_inherit.contains(p) {
+                changed.push(*p);
+            }
+        }
+        for (p, _) in &merged {
+            if !e.anim_values.iter().any(|(q, _)| q == p) {
+                changed.push(*p);
+            }
+        }
+        let hold: SmallVec<[(PropId, Value); 4]> = merged
+            .iter()
+            .filter(|(p, _)| matches!(self.own_static(e, *p), Some((_, _, true))))
+            .cloned()
+            .collect();
+
+        let e = &mut self.elems[elem];
+        e.tracks.retain(|t| !covered.contains(&t.id));
+        e.anim_values = merged;
+        e.anim_inherit = inherit;
+        for (p, v) in hold {
+            match e.held.iter_mut().find(|(q, _)| *q == p) {
+                Some(h) => h.1 = v,
+                None => e.held.push((p, v)),
+            }
+        }
+        for p in changed {
+            self.mark_prop_dirty(elem, p);
+        }
+    }
+
+    /// Runs the keyframe emits that a track passed since the last call.
+    fn keyframe_emits(&mut self, elem: Id, id: u32) {
         let program = self.program.clone();
-        let Some(e) = self.elems.get_mut(elem) else {
+        let Some(i) = self.track_index(elem, id) else {
             return;
         };
+        let e = &mut self.elems[elem];
         let entity = e.entity;
-        let Some(a) = &mut e.anim else {
+        let a = &mut e.tracks[i];
+        let Some(anim) = a.anim else {
             return;
         };
-        let Some(id) = a.anim else {
-            return;
-        };
-        let emits = &program.animations[id as usize].emits;
+        let emits = &program.animations[anim as usize].emits;
         if emits.is_empty() {
             return;
         }
@@ -393,152 +711,6 @@ impl Runtime {
         for (_, i) in due {
             let (_, value, cond) = &emits[i];
             self.emit_from(entity, value, cond.as_ref(), global, None);
-        }
-    }
-
-    /// Advances all running animations.
-    pub(super) fn tick_animations(&mut self, dt: f32) {
-        let mut list = std::mem::take(&mut self.animating);
-        list.retain(|e| {
-            let Some(el) = self.elems.get_mut(*e) else {
-                return false;
-            };
-            match &mut el.anim {
-                Some(a) if !a.finished || a.limit.is_some() => {
-                    a.elapsed += dt * a.speed;
-                    a.real += dt;
-                    true
-                }
-                _ => false,
-            }
-        });
-        let mut keep = Vec::with_capacity(list.len());
-        for e in list {
-            self.keyframe_emits(e);
-            let Some(a) = self.elems.get(e).and_then(|el| el.anim.as_ref()) else {
-                continue;
-            };
-            if let Some(limit) = a.limit
-                && a.real >= limit
-            {
-                let (anim, queue) = (a.anim, a.queue.clone());
-                // `begin_anim` re-registers the element if needed.
-                if !self.continue_chain(e, queue)
-                    && let Some(el) = self.elems.get_mut(e)
-                {
-                    el.anim = None;
-                    let old = std::mem::take(&mut el.anim_values);
-                    for (p, _) in old {
-                        self.mark_prop_dirty(e, p);
-                    }
-                }
-                if let Some(anim) = anim {
-                    self.fire_anim_end(e, anim);
-                }
-                continue;
-            }
-            self.sample_anim(e);
-            let a = self.elems[e].anim.as_mut().unwrap();
-            // Animations end after `loop n` cycles, or after one cycle if they
-            // do not loop. With `for`, they hold their last frame until it ends.
-            let end = match a.cycles {
-                Some(n) => Some(n * a.time),
-                None if !a.looping => Some(a.time),
-                None => None,
-            };
-            if end.is_some_and(|end| a.elapsed >= end)
-                && let Some(anim) = a.anim
-                && a.limit.is_none()
-            {
-                // Finished: hold the last frame, or continue with `then`.
-                a.finished = true;
-                let queue = std::mem::take(&mut a.queue);
-                self.continue_chain(e, queue);
-                self.fire_anim_end(e, anim);
-                continue;
-            }
-            keep.push(e);
-        }
-        keep.append(&mut self.animating);
-        keep.sort_unstable();
-        keep.dedup();
-        self.animating = keep;
-    }
-
-    /// Writes the current animation frame into the element's animated
-    /// values.
-    fn sample_anim(&mut self, elem: Id) {
-        let Some(e) = self.elems.get(elem) else {
-            return;
-        };
-        let Some(a) = &e.anim else {
-            return;
-        };
-        if a.anim.is_none() || a.keyframes.is_empty() {
-            return;
-        }
-        let mut t = a.elapsed / a.time;
-        t = match a.cycles {
-            // The last frame of the final cycle.
-            Some(n) if t >= n => {
-                if n > 0.0 && n.fract() == 0.0 {
-                    1.0
-                } else {
-                    n.fract()
-                }
-            }
-            Some(_) => t.fract(),
-            None if a.looping => t.fract(),
-            None => t.min(1.0),
-        };
-        t = ease(a.ease, t);
-
-        let mut props: Vec<PropId> = Vec::new();
-        for (_, kf) in &a.keyframes {
-            for (p, _) in kf {
-                if !props.contains(p) {
-                    props.push(*p);
-                }
-            }
-        }
-        let mut out = Vec::with_capacity(props.len());
-        for p in props {
-            fn find(k: &(f32, Vec<(PropId, Value)>), p: PropId) -> Option<(f32, &Value)> {
-                k.1.iter().find(|(q, _)| *q == p).map(|(_, v)| (k.0, v))
-            }
-            let prev = a
-                .keyframes
-                .iter()
-                .rev()
-                .filter(|k| k.0 <= t)
-                .find_map(|k| find(k, p));
-            let next = a
-                .keyframes
-                .iter()
-                .filter(|k| k.0 >= t)
-                .find_map(|k| find(k, p));
-            let v = match (prev, next) {
-                (Some((p0, a0)), Some((p1, a1))) => {
-                    let lt = if p1 > p0 { (t - p0) / (p1 - p0) } else { 1.0 };
-                    interpolate(a0, a1, lt)
-                }
-                (Some((_, v)), None) | (None, Some((_, v))) => v.clone(),
-                (None, None) => continue,
-            };
-            out.push((p, v));
-        }
-
-        let e = &mut self.elems[elem];
-        let mut changed = Vec::new();
-        for (p, v) in &out {
-            match e.anim_values.iter().find(|(q, _)| q == p) {
-                Some((_, old)) if old == v => {}
-                _ => changed.push(*p),
-            }
-        }
-        e.anim_values = out;
-        for p in changed {
-            self.mark_prop_dirty(elem, p);
         }
     }
 }

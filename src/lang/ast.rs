@@ -104,6 +104,9 @@ pub struct PropAssign {
     /// Whether the value is passed down to descendants that do not set the
     /// property themselves. (`name: value inherit;`)
     pub inherit: bool,
+    /// Whether the value only sets the property's target, leaving the shown
+    /// value for animations to move. (`name: value target;`)
+    pub target: bool,
 }
 
 /// An `emit` statement.

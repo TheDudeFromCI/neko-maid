@@ -287,31 +287,60 @@ impl Runtime {
         None
     }
 
-    /// Resolves the current value of a property. A `null` value at any level
-    /// leaves the property unset there, deferring to the next level. When the
-    /// element does not set the property itself, it takes the value of the
-    /// nearest ancestor whose own value is marked `inherit`.
+    /// Resolves the shown value of a property. A `null` value at any level
+    /// leaves the property unset there, deferring to the next level.
+    ///
+    /// The latest animation track that sets the property wins. Otherwise,
+    /// the element's own value is used: from `on` blocks, then fields, then
+    /// styles. If that value is marked `target`, the held value is shown
+    /// instead, which only animations change. Without an own value, the
+    /// element takes the value of the nearest ancestor whose own value is
+    /// marked `inherit`.
     pub fn resolve(&self, elem: Id, prop: PropId) -> Option<&Value> {
         let e = self.elems.get(elem)?;
-        if let Some((v, _)) = self.resolve_own(e, prop) {
+        if let Some((_, v)) = e.anim_values.iter().find(|(p, _)| *p == prop) {
             return Some(v);
         }
+        match self.own_static(e, prop) {
+            Some((v, _, false)) => Some(v),
+            Some((_, _, true)) => Self::held(e, prop),
+            None => self.inherited(e.parent, prop),
+        }
+    }
+
+    /// Resolves the target of a property: the value it would have without
+    /// animations, ignoring `target` flags.
+    pub fn resolve_target(&self, elem: Id, prop: PropId) -> Option<&Value> {
+        let e = self.elems.get(elem)?;
+        match self.own_static(e, prop) {
+            Some((v, _, _)) => Some(v),
+            None => self.inherited(e.parent, prop),
+        }
+    }
+
+    /// Returns the held value of a property.
+    fn held(e: &Elem, prop: PropId) -> Option<&Value> {
+        e.held.iter().find(|(p, _)| *p == prop).map(|(_, v)| v)
+    }
+
+    /// Returns the shown value inherited from the nearest ancestor, starting
+    /// at `parent`, whose own value is marked `inherit`.
+    fn inherited(&self, mut parent: Option<Id>, prop: PropId) -> Option<&Value> {
         if !self.is_inheritable(prop) {
             return None;
         }
-        let mut cur = e.parent;
-        while let Some(p) = cur {
+        while let Some(p) = parent {
             let pe = self.elems.get(p)?;
             if let Some((v, true)) = self.resolve_own(pe, prop) {
                 return Some(v);
             }
-            cur = pe.parent;
+            parent = pe.parent;
         }
         None
     }
 
     /// Returns whether a property is marked `inherit` anywhere.
-    fn is_inheritable(&self, prop: PropId) -> bool {
+    pub(super) fn is_inheritable(&self, prop: PropId) -> bool {
         self.program
             .inherit_props
             .get(prop.0 as usize)
@@ -319,22 +348,42 @@ impl Runtime {
             .unwrap_or(false)
     }
 
-    /// Resolves the value an element sets for a property itself, and whether
-    /// that value is passed down to its descendants.
+    /// Resolves the value an element shows for a property itself, and
+    /// whether that value is passed down to its descendants.
     fn resolve_own<'a>(&'a self, e: &'a Elem, prop: PropId) -> Option<(&'a Value, bool)> {
-        let set = |v: &Value| !v.is_null();
-        if let Some((_, v)) = e.anim_values.iter().find(|(p, v)| *p == prop && set(v)) {
-            let inherit = e.anim.as_ref().is_some_and(|a| a.inherit.contains(&prop));
-            return Some((v, inherit));
+        if let Some((_, v)) = e.anim_values.iter().find(|(p, _)| *p == prop) {
+            return Some((v, e.anim_inherit.contains(&prop)));
         }
+        match self.own_static(e, prop)? {
+            (v, inherit, false) => Some((v, inherit)),
+            (_, inherit, true) => Self::held(e, prop).map(|v| (v, inherit)),
+        }
+    }
+
+    /// Finds the element's own, non-animated value of a property, with its
+    /// `inherit` and `target` flags.
+    pub(super) fn own_static<'a>(
+        &'a self,
+        e: &'a Elem,
+        prop: PropId,
+    ) -> Option<(&'a Value, bool, bool)> {
+        let set = |v: &Value| !v.is_null();
         if let Some((_, v)) = e.overrides.iter().find(|(p, v)| *p == prop && set(v)) {
-            return Some((v, e.inherit_overrides.contains(&prop)));
+            return Some((
+                v,
+                e.inherit_overrides.contains(&prop),
+                e.target_overrides.contains(&prop),
+            ));
         }
         if let Ok(i) = e.fields.binary_search_by_key(&prop, |(p, _)| *p)
             && let Some(v) = self.read_ref(&e.fields[i].1)
             && set(v)
         {
-            return Some((v, e.inherit_fields.contains(&prop)));
+            return Some((
+                v,
+                e.inherit_fields.contains(&prop),
+                e.target_fields.contains(&prop),
+            ));
         }
         for c in e.cands.iter().rev() {
             if !c.active {
@@ -346,14 +395,66 @@ impl Runtime {
                 && let Some(v) = self.read_ref(&self.styles[c.style as usize].props[j])
                 && set(v)
             {
-                return Some((v, s.inherit.contains(&prop)));
+                return Some((v, s.inherit.contains(&prop), s.target.contains(&prop)));
             }
         }
         None
     }
 
+    /// Keeps the held value of a property in step with its sources, for
+    /// properties that are marked `target` anywhere. Plain values set both
+    /// the target and the held value. Values marked `target` leave the held
+    /// value alone, except that a property with no held value yet starts out
+    /// showing its target.
+    fn sync_held(&mut self, elem: Id, prop: PropId) {
+        let targetable = self.program.target_props.get(prop.0 as usize);
+        if !targetable.copied().unwrap_or(false) {
+            return;
+        }
+        let Some(e) = self.elems.get(elem) else {
+            return;
+        };
+        let held = match self.own_static(e, prop) {
+            Some((_, _, true)) if Self::held(e, prop).is_some() => return,
+            Some((v, _, _)) => Some(v.clone()),
+            None => None,
+        };
+        let e = &mut self.elems[elem];
+        match (held, e.held.iter_mut().find(|(p, _)| *p == prop)) {
+            (Some(v), Some(h)) => h.1 = v,
+            (Some(v), None) => e.held.push((prop, v)),
+            (None, _) => e.held.retain(|(p, _)| *p != prop),
+        }
+    }
+
+    /// Fires the `property-changed` triggers of a property whose target
+    /// changed.
+    pub(super) fn check_property_changed(&mut self, elem: Id, prop: PropId) {
+        if !self.elems.contains(elem) {
+            return;
+        }
+        let new = self.resolve_target(elem, prop).cloned().unwrap_or_default();
+        let mut fire: SmallVec<[u16; 1]> = SmallVec::new();
+        for (p, t, last) in self.elems[elem].prop_watch.iter_mut() {
+            if *p == prop && *last != new {
+                *last = new.clone();
+                fire.push(*t);
+            }
+        }
+        for t in fire {
+            self.fire_trigger(elem, t, new.clone());
+        }
+    }
+
     /// Marks a property of an element as needing to be re-applied.
     pub(crate) fn mark_prop_dirty(&mut self, elem: Id, prop: PropId) {
+        self.sync_held(elem, prop);
+        let Some(e) = self.elems.get_mut(elem) else {
+            return;
+        };
+        if e.prop_watch.iter().any(|(p, _, _)| *p == prop) {
+            self.prop_checks.push((elem, prop));
+        }
         let Some(e) = self.elems.get_mut(elem) else {
             return;
         };

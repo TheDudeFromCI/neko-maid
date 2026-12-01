@@ -22,6 +22,7 @@ one wins.
 - [Events](#events)
 - [Triggers](#triggers)
 - [Animations](#animations)
+- [Targets](#targets)
 - [Imports](#imports)
 - [Properties](#properties)
 - [Functions](#functions)
@@ -208,12 +209,14 @@ wins. Property values in styles can use global variables and the style's own
 
 Properties are resolved in this order, highest priority first:
 
-1. Values from a running animation.
+1. Values from a running animation. (The latest `play` wins.)
 2. Values set by `on` blocks.
 3. Fields of the element.
 4. Matching styles, later ones first.
 5. A value inherited from an ancestor. (See [Inheritance](#inheritance).)
 6. The property's default.
+
+A value marked `target` is not shown directly; see [Targets](#targets).
 
 ### Selectors
 
@@ -544,6 +547,7 @@ on <trigger> [local <name>] [if <condition>] {
 | `changed(expr)`      | The value of the expression changes. Also `change(expr)`. | The new value |
 | `push(expr)`         | The list gets longer.                          | The last item         |
 | `animation-end`      | An animation of the element ends. Also `animation-end(name)` for one animation. | The animation name |
+| `property-changed(name)` | The property's [target](#targets) changes. Changes made by animations do not count. | The new target |
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.
@@ -600,9 +604,18 @@ Keyframes may be written in any order. Numbers, pixels,
 percentages and colors are interpolated; other values switch at the keyframe.
 Animated values override every other source of a property.
 
-`play <name>` replaces the element's current animation, and `play none`
-stops animating and restores the element's normal property values. The
-options can be given in any order:
+Each `play` starts the animation on a new track, so an element can run
+several animations at once. When two tracks animate the same property, the
+most recent `play` wins. Playing an animation that is already running
+restarts it, and `play none` stops every track and restores the element's
+normal property values. A finished animation holds its last frame until
+another `play` covers it or `play none` stops it.
+
+```nekomaid
+on load { play spin; play pulse; }   // both run
+```
+
+The options of `play` can be given in any order:
 
 - `for <time>` plays for a number of real (wall clock) seconds, then moves
   on to `then`.
@@ -669,6 +682,60 @@ layout div {
   on animation-end local name { emit "finished " + $name; }
 }
 ```
+
+## Targets
+
+Marking a value with `target` sets where a property *should* be without
+changing what is shown. Only animations move the shown value, so changes can
+be animated with keyframes that read `current` and `target`:
+
+```nekomaid
+var hp = 1;
+
+animation settle {
+  time: 0.3s;
+  ease: ease-out;
+  keyframes {
+    0 { width: current; }
+    1 { width: target; }
+  }
+}
+
+layout div {
+  width: $hp * 100% target;
+  on property-changed(width) { play settle; }
+}
+```
+
+- A plain value (without `target`) sets both the shown value and the target,
+  as usual.
+- A value marked `target` only sets the target. Changing it never changes the
+  shown value outside of an animation; nothing moves until an animation does.
+- A property with no shown value yet, such as on a new element, starts out
+  showing its target.
+- When an animation lets go of a property whose value is marked `target`, the
+  last animated value stays shown.
+
+Inside keyframes:
+
+| Keyword          | Value                                                              |
+| ---------------- | ------------------------------------------------------------------ |
+| `current`        | The value shown when the animation started.                        |
+| `target`         | The property's target, read on every frame, so the animation follows it when it changes. |
+| `current.<name>` | The shown value of another property when the animation started.    |
+| `target.<name>`  | The target of another property, read on every frame.               |
+
+```nekomaid
+animation keep-shape {
+  keyframes { 0 { height: target.width * 75%; } }
+}
+```
+
+`on property-changed(name)` fires when a property's target changes, whether
+by a plain value or one marked `target`. Its `local` is the new target. Since
+changes made by animations do not count, an animation started there cannot
+trigger itself. The `target` flag can be combined with `inherit`, in either
+order; children inherit the shown value.
 
 ## Imports
 

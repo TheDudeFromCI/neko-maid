@@ -175,13 +175,17 @@ fn errors() {
     assert!(err("layout div { text: $value; }").contains("slider"));
     assert!(
         err("def a { input size = 1; layout div; } layout a { size: 2 inherit; }")
-            .contains("cannot be inherited")
+            .contains("cannot be marked")
     );
     assert!(
         err("def a { input size = 1; layout div; } style a { size: 2 inherit; }")
-            .contains("cannot be inherited")
+            .contains("cannot be marked")
     );
     assert!(err("layout div { on animation-end(nope) { } }").contains("unknown animation"));
+    assert!(
+        err("animation a { keyframes { 0 { width: 5px target; } } }").contains("keyframes cannot")
+    );
+    assert!(err("layout div { on property-changed { } }").contains("property name"));
 }
 
 #[test]
