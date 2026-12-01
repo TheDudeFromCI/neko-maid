@@ -233,11 +233,18 @@ fn errors_have_positions() {
     let err = parse("var x: 5;").unwrap_err();
     assert!(err.message.contains("`=`"), "{}", err.message);
 
-    let err = parse("local x = 5;").unwrap_err();
-    assert!(err.message.contains("var"), "{}", err.message);
+    let err = parse("input x = 5;").unwrap_err();
+    assert!(err.message.contains("def"), "{}", err.message);
 }
 
 #[test]
 fn comments() {
     parse("/* block\n comment */ layout div; // line comment").unwrap();
+}
+
+#[test]
+fn top_level_locals() {
+    let m = parse("var score = 0; local double = 2 * $score; local magic-number = 3;").unwrap();
+    assert!(matches!(m.items[1], Item::Local(_)));
+    assert!(matches!(m.items[2], Item::Local(_)));
 }

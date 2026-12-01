@@ -229,9 +229,9 @@ pub(crate) struct EmitTpl {
 pub struct Program {
     /// All frames. Frame 0 holds the global variables.
     pub(crate) frames: Vec<FrameDef>,
-    /// Global variable names, by slot.
+    /// Global variable names, by slot. Includes top level `local`s.
     pub(crate) globals: Vec<Arc<str>>,
-    /// Global variable lookup.
+    /// Lookup of the globals the engine can set. Excludes top level `local`s.
     pub(crate) global_index: HashMap<Arc<str>, u16>,
     /// The top level layouts.
     pub(crate) roots: Vec<u32>,
@@ -260,9 +260,13 @@ pub struct Program {
 }
 
 impl Program {
-    /// Returns the names of all global variables.
+    /// Returns the names of all global variables that the engine can set.
+    /// Top level `local` variables are not included.
     pub fn globals(&self) -> impl Iterator<Item = &str> {
-        self.globals.iter().map(|s| &**s)
+        self.globals
+            .iter()
+            .filter(|s| self.global_index.contains_key(&**s))
+            .map(|s| &**s)
     }
 
     /// Returns the class id of a native class.
@@ -435,19 +439,20 @@ impl Compiler {
     /// Compiles the module.
     fn compile(&mut self, module: &Module) -> Result<(), NekoError> {
         // Pass 1: collect names.
-        let mut globals: Vec<&VarDecl> = Vec::new();
+        // Globals, and whether each is a read-only `local`.
+        let mut globals: Vec<(&VarDecl, bool)> = Vec::new();
         let mut defs: Vec<&WidgetDef> = Vec::new();
         let mut anims: Vec<&AnimationDef> = Vec::new();
         for item in &module.items {
             match item {
-                Item::Var(v) => {
-                    if globals.iter().any(|g| g.name.name == v.name.name) {
+                Item::Var(v) | Item::Local(v) => {
+                    if globals.iter().any(|(g, _)| g.name.name == v.name.name) {
                         return Err(NekoError::new(
                             v.name.span,
                             format!("global variable `${}` is already defined", v.name.name),
                         ));
                     }
-                    globals.push(v);
+                    globals.push((v, matches!(item, Item::Local(_))));
                 }
                 Item::Def(d) => {
                     if Self::native(&d.name.name).is_some() {
@@ -524,18 +529,21 @@ impl Compiler {
             .collect();
         let frame = self.new_frame(slots);
         let mut names = HashMap::new();
-        for (i, g) in globals.iter().enumerate() {
+        for (i, (g, local)) in globals.iter().enumerate() {
             names.insert(g.name.name.clone(), i as u16);
             let name: Arc<str> = Arc::from(g.name.name.as_str());
             self.prog.globals.push(name.clone());
-            self.prog.global_index.insert(name, i as u16);
+            // Top level locals are not visible to the engine.
+            if !local {
+                self.prog.global_index.insert(name, i as u16);
+            }
         }
         self.scopes.push(Scope { frame, names });
-        for (i, g) in globals.iter().enumerate() {
+        for (i, (g, _)) in globals.iter().enumerate() {
             let e = self.expr(&g.value)?;
             self.prog.frames[frame as usize].slots[i] = SlotDef::Value(e);
         }
-        let spans = globals.iter().map(|g| g.name.span).collect::<Vec<_>>();
+        let spans = globals.iter().map(|(g, _)| g.name.span).collect::<Vec<_>>();
         self.order_frame(frame, &spans)?;
 
         // Animations.

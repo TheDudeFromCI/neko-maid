@@ -159,23 +159,25 @@ impl Parser {
                         self.next();
                         items.push(Item::Animation(self.animation(span)?));
                     }
-                    "local" | "input" => {
+                    "local" => {
+                        self.next();
+                        items.push(Item::Local(self.var_decl()?));
+                    }
+                    "input" => {
                         return Err(NekoError::new(
                             span,
-                            format!(
-                                "`{word}` variables can only be declared inside of a layout, style or widget; use `var` for global variables"
-                            ),
+                            "`input` variables can only be declared at the top of a `def` block",
                         ));
                     }
                     _ => {
                         return Err(self.error_expected(
-                            "`var`, `layout`, `style`, `def`, `animation` or `import`",
+                            "`var`, `local`, `layout`, `style`, `def`, `animation` or `import`",
                         ));
                     }
                 },
                 _ => {
                     return Err(self.error_expected(
-                        "`var`, `layout`, `style`, `def`, `animation` or `import`",
+                        "`var`, `local`, `layout`, `style`, `def`, `animation` or `import`",
                     ));
                 }
             }

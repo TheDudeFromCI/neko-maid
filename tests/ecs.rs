@@ -287,3 +287,18 @@ layout div { on load { play spin; } }
     let second = q.single(app.world()).unwrap().rotation;
     assert_ne!(first, second);
 }
+
+#[test]
+fn engine_cannot_set_top_level_locals() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        "var score = 1; local double = 2 * $score; layout p { text: $double; }",
+    );
+    set_var(&mut app, tree, "double", 100);
+    assert_eq!(texts(&mut app, tree), vec!["2"]);
+    set_var(&mut app, tree, "score", 4);
+    assert_eq!(texts(&mut app, tree), vec!["8"]);
+    let t = app.world().get::<NekoUITree>(tree).unwrap();
+    assert_eq!(t.get_var("double"), Some(&Value::Number(8.0)));
+}

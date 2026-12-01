@@ -233,3 +233,14 @@ style p +a { color: red; }
     let a = p.classes.iter().position(|c| &**c == "a").unwrap();
     assert!(p.selector_classes[a]);
 }
+
+#[test]
+fn top_level_locals_are_read_only_globals() {
+    let p = compile_src("var score = 0; local double = 2 * $score; local magic-number = 3; layout p { text: $double + $magic-number; }")
+        .unwrap();
+    assert_eq!(p.globals.len(), 3);
+    assert_eq!(p.globals().collect::<Vec<_>>(), vec!["score"]);
+    assert!(!p.global_index.contains_key("double"));
+    assert!(err("var a = 1; local a = 2;").contains("already defined"));
+    assert!(err("local a = $b; local b = $a;").contains("depends on itself"));
+}

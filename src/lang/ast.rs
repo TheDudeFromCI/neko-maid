@@ -26,6 +26,8 @@ pub enum Item {
     Import(String, Span),
     /// `var name = expr;`
     Var(VarDecl),
+    /// `local name = expr;` A global that the engine cannot change.
+    Local(VarDecl),
     /// `style selector { ... }`
     Style(StyleBlock),
     /// `layout widget { ... }`

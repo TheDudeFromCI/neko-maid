@@ -109,6 +109,24 @@ var player = { name: "Neko", hp: 10 };
 var doubled = $scale * 2;   // recomputed when $scale changes, unless the engine sets it
 ```
 
+### Top level local variables
+
+A `local` declared at the top level is a global that the engine cannot
+change. Use it for derived values and constants shared by the whole file.
+
+```nekomaid
+var score = 0;
+
+// Locals cannot be edited, so double is always twice the value of score.
+local double = 2 * $score;
+
+// Acts like a constant.
+local magic-number = 3;
+```
+
+The engine can read these with `NekoUITree::get_var`, but `set_var` ignores
+them with a warning. Like `var`, they are brought in by imports.
+
 ### Local variables
 
 Local variables transform data. They can be declared in layouts, widgets and

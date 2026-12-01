@@ -95,7 +95,13 @@ impl NekoUITree {
             return;
         };
         let Some(&slot) = rt.program.global_index.get(name) else {
-            warn_once!("NekoMaid: the UI does not declare a global variable named `{name}`");
+            if rt.program.globals.iter().any(|g| &**g == name) {
+                warn_once!(
+                    "NekoMaid: `{name}` is declared with `local` and cannot be changed by the engine; use `var` instead"
+                );
+            } else {
+                warn_once!("NekoMaid: the UI does not declare a global variable named `{name}`");
+            }
             return;
         };
         if let Some(v) = self.engine_vars.get_mut(slot as usize) {
@@ -104,10 +110,14 @@ impl NekoUITree {
         rt.set_global(slot, value);
     }
 
-    /// Gets the current value of a global variable.
+    /// Gets the current value of a global variable. This includes top level
+    /// `local` variables, which can be read but not set.
     pub fn get_var(&self, name: &str) -> Option<&Value> {
         match &self.runtime {
-            Some(rt) => rt.get_global(*rt.program.global_index.get(name)?),
+            Some(rt) => {
+                let slot = rt.program.globals.iter().position(|g| &**g == name)?;
+                rt.get_global(slot as u16)
+            }
             None => self.pending_vars.get(name),
         }
     }

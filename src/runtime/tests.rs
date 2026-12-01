@@ -594,3 +594,16 @@ layout tag { color: null; }
     set(&mut r, "selected", true);
     assert_eq!(get(&r, e[0], "color"), Value::from("red"));
 }
+
+#[test]
+fn top_level_locals_follow_globals() {
+    let mut r = rt(r#"
+var score = 0;
+local double = 2 * $score;
+local magic-number = 3;
+layout p { text: $double + $magic-number; }
+"#);
+    assert_eq!(texts(&r), vec!["3"]);
+    set(&mut r, "score", 5);
+    assert_eq!(texts(&r), vec!["13"]);
+}
