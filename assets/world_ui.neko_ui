@@ -1,5 +1,8 @@
 // An RPG style name plate floating above a shape in the 3D world. Used by the
 // `world_ui` example: hover a shape to show its plate, click it to hit it.
+//
+// Sizes are twice what the plate is drawn at (the example uses a small
+// `units_per_pixel`), so text stays sharp when the plate is scaled down.
 
 var name = "Unknown";
 var title = "";
@@ -16,21 +19,21 @@ local dark-gold = #7a5a22;
 
 style p {
   color: #f0e6d0;
-  font-size: 14px;
+  font-size: 28px;
 }
 
 style div +plate {
   flex-direction: column;
   align-items: center;
-  row-gap: 4px;
-  min-width: 220px;
-  padding: 8px;
-  padding-left: 12px;
-  padding-right: 12px;
+  row-gap: 8px;
+  min-width: 440px;
+  padding: 16px;
+  padding-left: 24px;
+  padding-right: 24px;
   background-color: #17110ce8;
-  border-thickness: 2px;
+  border-thickness: 4px;
   border-color: $dark-gold;
-  border-radius: 6px;
+  border-radius: 12px;
 }
 
 // Pops the whole plate in and out.
@@ -45,8 +48,8 @@ animation pop-in {
   ease: ease-out;
 
   keyframes {
-    0 { scale: 0; translate-y: 40px; visibility: inherited; }
-    0.7 { scale: 1.08; translate-y: -4px; }
+    0 { scale: 0; translate-y: 80px; visibility: inherited; }
+    0.7 { scale: 1.08; translate-y: -8px; }
     1 { scale: 1; translate-y: 0px; }
   }
 }
@@ -57,7 +60,7 @@ animation pop-out {
 
   keyframes {
     0 { scale: 1; translate-y: 0px; }
-    1 { scale: 0; translate-y: 40px; visibility: hidden; }
+    1 { scale: 0; translate-y: 80px; visibility: hidden; }
   }
 }
 
@@ -69,7 +72,7 @@ animation bob {
 
   keyframes {
     0 { translate-y: 0px; }
-    0.5 { translate-y: -6px; }
+    0.5 { translate-y: -12px; }
     1 { translate-y: 0px; }
   }
 }
@@ -93,10 +96,10 @@ animation shake {
 
   keyframes {
     0 { translate-x: 0px; border-color: #ff5040; }
-    1 { translate-x: -6px; }
-    2 { translate-x: 6px; }
-    3 { translate-x: -4px; }
-    4 { translate-x: 3px; }
+    1 { translate-x: -12px; }
+    2 { translate-x: 12px; }
+    3 { translate-x: -8px; }
+    4 { translate-x: 6px; }
     5 { translate-x: 0px; border-color: #7a5a22; }
   }
 }
@@ -156,7 +159,7 @@ animation float-up {
     0 { opacity: 1; scale: 1.6; translate-y: 0px; }
     0.2 { scale: 1; }
     0.6 { opacity: 1; }
-    1 { opacity: 0; scale: 1; translate-y: -36px; }
+    1 { opacity: 0; scale: 1; translate-y: -72px; }
   }
 }
 
@@ -168,22 +171,22 @@ animation point {
 
   keyframes {
     0 { translate-y: 0px; }
-    0.5 { translate-y: 3px; }
+    0.5 { translate-y: 6px; }
     1 { translate-y: 0px; }
   }
 }
 
 def gem {
   layout div {
-    width: 8px;
-    height: 8px;
+    width: 16px;
+    height: 16px;
     background-color: $gold;
 
     on load { play spin-gem; }
 
     with div {
-      width: 4px;
-      height: 4px;
+      width: 8px;
+      height: 8px;
       margin: auto;
       background-color: #17110c;
     }
@@ -202,22 +205,22 @@ def bar {
   layout div {
     width: 100%;
     align-items: center;
-    column-gap: 6px;
+    column-gap: 12px;
 
     with p {
-      width: 22px;
-      font-size: 11px;
+      width: 44px;
+      font-size: 22px;
       color: $gold;
       text: $label;
     }
 
     with div {
       flex-grow: 1;
-      height: 12px;
+      height: 24px;
       background-color: #0b0806;
-      border-thickness: 1px;
+      border-thickness: 2px;
       border-color: #4a3818;
-      border-radius: 3px;
+      border-radius: 6px;
 
       with div {
         position-type: absolute;
@@ -231,7 +234,7 @@ def bar {
         height: 100%;
         width: percent(clamp($value, 0, 1) * 100);
         background-color: $color;
-        border-radius: 2px;
+        border-radius: 4px;
 
         // The top half is lighter, for a glassy look.
         with div {
@@ -255,7 +258,7 @@ def bar {
         position-type: absolute;
         width: 100%;
         justify: center;
-        font-size: 10px;
+        font-size: 20px;
         text: $text;
       }
     }
@@ -284,11 +287,11 @@ layout div {
 
       with div {
         align-items: center;
-        column-gap: 8px;
+        column-gap: 16px;
 
         with gem;
         with p {
-          font-size: 18px;
+          font-size: 36px;
           color: $gold;
           text: $name;
         }
@@ -296,7 +299,7 @@ layout div {
       }
 
       with p {
-        font-size: 11px;
+        font-size: 22px;
         color: #b8a888;
         text: "Lv. " + $level + "  ~  " + $title;
       }
@@ -320,9 +323,9 @@ layout div {
       // Damage numbers, drawn over the top right corner.
       with p {
         position-type: absolute;
-        top: -14px;
-        right: 4px;
-        font-size: 20px;
+        top: -28px;
+        right: 8px;
+        font-size: 40px;
         color: #ff6040;
         text: "";
 
@@ -336,12 +339,12 @@ layout div {
 
     // The arrow pointing at the shape.
     with div {
-      width: 12px;
-      height: 12px;
-      margin-top: -7px;
+      width: 24px;
+      height: 24px;
+      margin-top: -14px;
       rotation: 45;
       background-color: #17110c;
-      border-thickness: 2px;
+      border-thickness: 4px;
       border-color: $gold;
       border-thickness-top: 0px;
       border-thickness-left: 0px;
@@ -350,10 +353,10 @@ layout div {
     }
 
     with div {
-      width: 6px;
-      height: 6px;
-      margin-top: 4px;
-      border-radius: 3px;
+      width: 12px;
+      height: 12px;
+      margin-top: 8px;
+      border-radius: 6px;
 
       on load { play twinkle; }
     }

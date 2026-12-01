@@ -113,8 +113,8 @@ fn setup(
                 Neko3dUITree::new(plate.clone())
                     .following(shape)
                     .with_offset(Vec3::Y * (height + 0.05))
-                    .with_units_per_pixel(0.009)
-                    .with_scale_limits(0.4, 1.5)
+                    .with_units_per_pixel(0.0045)
+                    .with_scale_limits(0.2, 0.75)
                     .with_var("name", name)
                     .with_var("title", title)
                     .with_var("level", level as f32),
