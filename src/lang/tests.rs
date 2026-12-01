@@ -206,6 +206,14 @@ fn layout_modifiers() {
     assert!(c.condition.is_some());
 }
 
+/// The `then play` step after a play statement.
+fn then_play(p: &PlayStmt) -> &PlayStmt {
+    match p.then.as_deref() {
+        Some(Then::Play(p)) => p,
+        other => panic!("expected `then play`, found {other:?}"),
+    }
+}
+
 #[test]
 fn play_chain() {
     let m = parse("layout div { on load { play a for 1s then play b for 2s then play none; } }")
@@ -220,9 +228,9 @@ fn play_chain() {
         panic!()
     };
     assert_eq!(p.animation.name, "a");
-    let b = p.then.as_ref().unwrap();
+    let b = then_play(p);
     assert_eq!(b.animation.name, "b");
-    assert_eq!(b.then.as_ref().unwrap().animation.name, "none");
+    assert_eq!(then_play(b).animation.name, "none");
 }
 
 #[test]
@@ -269,7 +277,7 @@ fn play_speed() {
         panic!()
     };
     assert!(b.duration.is_none() && b.speed.is_some());
-    assert!(b.then.as_ref().unwrap().speed.is_none());
+    assert!(then_play(b).speed.is_none());
 
     // Either order works, but not twice.
     parse("layout div { on load { play a at 2 for 1s; } }").unwrap();
@@ -289,7 +297,7 @@ fn play_loop_count() {
         panic!()
     };
     assert!(p.loops.is_some());
-    assert_eq!(p.then.as_ref().unwrap().animation.name, "idle");
+    assert_eq!(then_play(p).animation.name, "idle");
     parse("layout div { on load { play a loop 3 at 2 for 5s; } }").unwrap();
     assert!(parse("layout div { on load { play a loop 1 loop 2; } }").is_err());
 }
@@ -299,4 +307,99 @@ fn keyframe_percentages_must_be_in_range() {
     let err = parse("animation a { keyframes { 150% { rotation: 0; } } }").unwrap_err();
     assert!(err.message.contains("0% and 100%"), "{}", err.message);
     parse("animation a { keyframes { 0 { rotation: 0; } 150 { rotation: 1; } } }").unwrap();
+}
+
+#[test]
+fn inherit_keyword() {
+    let m = parse(
+        "style p { color: red inherit; } layout div { opacity: $v * 2 inherit; width: 5px; on load { color: blue inherit; } }",
+    )
+    .unwrap();
+    let Item::Style(st) = &m.items[0] else {
+        panic!()
+    };
+    let StyleItem::Prop(p) = &st.body[0] else {
+        panic!()
+    };
+    assert!(p.inherit);
+    let Item::Layout(l) = &m.items[1] else {
+        panic!()
+    };
+    let (BodyItem::Prop(a), BodyItem::Prop(b)) = (&l.body[0], &l.body[1]) else {
+        panic!()
+    };
+    assert!(a.inherit && matches!(a.value.kind, ExprKind::Binary(..)));
+    assert!(!b.inherit);
+    let BodyItem::On(t) = &l.body[2] else {
+        panic!()
+    };
+    assert!(matches!(&t.actions[0], Action::Set(p) if p.inherit));
+}
+
+#[test]
+fn then_emit_and_keyframe_emits() {
+    let m = parse(
+        r#"
+animation a { keyframes { 0 { emit "start"; } 50% { scale: 2; emit $x if $y; } } }
+layout div { on load { play a then emit "done" if true then play b then emit 1; } }
+"#,
+    )
+    .unwrap();
+    let Item::Animation(a) = &m.items[0] else {
+        panic!()
+    };
+    assert_eq!(a.keyframes[0].emits.len(), 1);
+    assert_eq!(a.keyframes[1].props.len(), 1);
+    assert!(a.keyframes[1].emits[0].condition.is_some());
+
+    let Item::Layout(l) = &m.items[1] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &l.body[0] else {
+        panic!()
+    };
+    let Action::Play(p) = &t.actions[0] else {
+        panic!()
+    };
+    let Some(Then::Emit(e, Some(next))) = p.then.as_deref() else {
+        panic!()
+    };
+    assert!(e.condition.is_some());
+    let Then::Play(b) = &**next else { panic!() };
+    assert_eq!(b.animation.name, "b");
+    assert!(matches!(b.then.as_deref(), Some(Then::Emit(_, None))));
+}
+
+#[test]
+fn then_needs_play_or_emit() {
+    let err = parse("layout div { on load { play none then wiggle; } }").unwrap_err();
+    assert!(err.message.contains("`play` or `emit`"), "{}", err.message);
+}
+
+#[test]
+fn and_groups() {
+    let m = parse("layout div { on load { play a and play b then play c and play d; } }").unwrap();
+    let Item::Layout(l) = &m.items[0] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &l.body[0] else {
+        panic!()
+    };
+    let Action::Play(a) = &t.actions[0] else {
+        panic!()
+    };
+    // `then` belongs to the last animation of the group.
+    assert!(a.then.is_none());
+    let b = a.and.as_deref().unwrap();
+    assert_eq!(b.animation.name, "b");
+    let c = then_play(b);
+    assert_eq!(c.animation.name, "c");
+    assert_eq!(c.and.as_deref().unwrap().animation.name, "d");
+    assert!(parse("layout div { on load { play a and emit 1; } }").is_err());
+}
+
+#[test]
+fn play_continue_in_any_order() {
+    parse("layout div { on load { play a continue for 1s at 2; play b at 2 continue; } }").unwrap();
+    assert!(parse("layout div { on load { play a continue continue; } }").is_err());
 }

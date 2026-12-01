@@ -173,6 +173,19 @@ fn errors() {
     assert!(err("def div { layout p; }").contains("native widget"));
     assert!(err("layout div { local value = 1; local value = 2; }").contains("already defined"));
     assert!(err("layout div { text: $value; }").contains("slider"));
+    assert!(
+        err("def a { input size = 1; layout div; } layout a { size: 2 inherit; }")
+            .contains("cannot be marked")
+    );
+    assert!(
+        err("def a { input size = 1; layout div; } style a { size: 2 inherit; }")
+            .contains("cannot be marked")
+    );
+    assert!(err("layout div { on animation-end(nope) { } }").contains("unknown animation"));
+    assert!(
+        err("animation a { keyframes { 0 { width: 5px target; } } }").contains("keyframes cannot")
+    );
+    assert!(err("layout div { on property-changed { } }").contains("property name"));
 }
 
 #[test]
@@ -308,4 +321,47 @@ fn keyframes_are_normalized() {
     assert_eq!(positions(&kf("2 4 50%")), vec![0.0, 0.5, 1.0]);
     assert_eq!(positions(&kf("100 200 300 500")), vec![0.0, 0.25, 0.5, 1.0]);
     assert_eq!(positions(&kf("7")), vec![0.0]);
+}
+
+#[test]
+fn css_aliases() {
+    let prog = compile(
+        &parse("layout p { position: absolute; text-align: center; border-top-left-radius: 2px; }")
+            .unwrap(),
+    )
+    .unwrap();
+    let fields: Vec<_> = prog.nodes[0].elem.fields.iter().map(|(p, _)| *p).collect();
+    assert_eq!(
+        fields,
+        vec![
+            props::POSITION_TYPE,
+            props::BORDER_RADIUS_TOP_LEFT,
+            props::JUSTIFY
+        ]
+    );
+}
+
+#[test]
+fn inherit_flags() {
+    let prog = compile(
+        &parse(
+            "style div { color: red inherit; } layout div { opacity: 0.5 inherit; width: 5px; }",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(prog.nodes[0].elem.inherit, vec![props::OPACITY]);
+    assert_eq!(prog.styles[0].inherit, vec![props::COLOR]);
+    assert!(prog.inherit_props[props::OPACITY.0 as usize]);
+    assert!(prog.inherit_props[props::COLOR.0 as usize]);
+    assert!(!prog.inherit_props[props::WIDTH.0 as usize]);
+}
+
+#[test]
+fn meta_properties() {
+    assert!(props::is_meta("meta-anything"));
+    assert!(!props::is_meta("metal"));
+    let prog = compile(&parse("layout div { meta-x: 1; }").unwrap()).unwrap();
+    let (id, _) = &prog.nodes[0].elem.fields[0];
+    assert_eq!(&*prog.props[id.0 as usize], "meta-x");
 }

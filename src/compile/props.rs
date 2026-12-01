@@ -267,3 +267,39 @@ pub(crate) mod native_class {
     /// The element is disabled.
     pub const DISABLED: &str = "disabled";
 }
+
+/// CSS property names and the NekoMaid properties they stand for.
+pub(crate) const CSS_ALIASES: &[(&str, &str)] = &[
+    ("position", "position-type"),
+    ("text-align", "justify"),
+    ("background", "background-color"),
+    ("border-width", "border-thickness"),
+    ("border-top-width", "border-thickness-top"),
+    ("border-left-width", "border-thickness-left"),
+    ("border-right-width", "border-thickness-right"),
+    ("border-bottom-width", "border-thickness-bottom"),
+    ("border-top-color", "border-color-top"),
+    ("border-left-color", "border-color-left"),
+    ("border-right-color", "border-color-right"),
+    ("border-bottom-color", "border-color-bottom"),
+    ("border-top-left-radius", "border-radius-top-left"),
+    ("border-top-right-radius", "border-radius-top-right"),
+    ("border-bottom-left-radius", "border-radius-bottom-left"),
+    ("border-bottom-right-radius", "border-radius-bottom-right"),
+];
+
+/// Maps a CSS property name to its NekoMaid name. Other names are returned
+/// unchanged.
+pub(crate) fn canonical_name(name: &str) -> &str {
+    CSS_ALIASES
+        .iter()
+        .find(|(css, _)| *css == name)
+        .map_or(name, |(_, neko)| neko)
+}
+
+/// Returns whether a property is a metadata property (`meta-*`). They are
+/// stored, animated and inherited like any other property, but never drawn.
+/// No built-in property will ever start with `meta-`.
+pub fn is_meta(name: &str) -> bool {
+    name.starts_with("meta-")
+}

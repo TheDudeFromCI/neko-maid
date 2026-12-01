@@ -344,3 +344,136 @@ fn world_tree_inserts_tree_and_follows_target() {
     app.update();
     assert!(app.world().get_entity(tree).is_err());
 }
+
+/// An app whose clock advances by exactly `step` seconds per update.
+fn stepped_app(step: f32) -> App {
+    let mut app = app();
+    app.insert_resource(bevy::time::TimeUpdateStrategy::ManualDuration(
+        std::time::Duration::from_secs_f32(step),
+    ));
+    app
+}
+
+#[test]
+fn inherited_opacity_fades_children() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  opacity: 0.5 inherit;
+  with p { text: "faded"; color: white; }
+  with p { text: "own"; color: white; opacity: 1; }
+}
+"#,
+    );
+    let faded = find_text(&mut app, "faded");
+    let own = find_text(&mut app, "own");
+    let alpha = |app: &App, e| app.world().get::<TextColor>(e).unwrap().0.alpha();
+    assert_eq!(alpha(&app, faded), 0.5);
+    assert_eq!(alpha(&app, own), 1.0);
+}
+
+#[test]
+fn target_widths_render_through_animations() {
+    let mut app = stepped_app(0.25);
+    let tree = spawn(
+        &mut app,
+        r#"
+var w = 10px;
+animation settle { time: 1s; keyframes { 0 { width: current; } 1 { width: target; } } }
+layout div {
+  width: $w target;
+  on target-changed(width) { play settle; }
+}
+"#,
+    );
+    let mut q = app.world_mut().query_filtered::<&Node, With<NekoElement>>();
+    let width = |app: &mut App, q: &mut QueryState<&Node, With<NekoElement>>| {
+        q.single(app.world()).unwrap().width
+    };
+    assert_eq!(width(&mut app, &mut q), Val::Px(10.0));
+
+    // `set_var` runs one update, which starts the animation.
+    set_var(&mut app, tree, "w", Value::Pixels(50.0));
+    assert_eq!(width(&mut app, &mut q), Val::Px(10.0));
+    app.update();
+    app.update();
+    assert_eq!(width(&mut app, &mut q), Val::Px(30.0));
+    app.update();
+    app.update();
+    assert_eq!(width(&mut app, &mut q), Val::Px(50.0));
+}
+
+#[test]
+fn world_ui_trail_holds_then_slides() {
+    let src = std::fs::read_to_string("assets/world_ui.neko_ui").unwrap();
+    let mut app = stepped_app(0.1);
+    let tree = spawn(&mut app, &src);
+    for (k, v) in [("max-hp", 80.0), ("hp", 80.0)] {
+        set_var(&mut app, tree, k, v);
+    }
+    set_var(&mut app, tree, "shown", true);
+
+    // The trail bar is the one with the trail color.
+    let trail_color = Color::srgb_u8(0xf0, 0xc0, 0x50).to_srgba();
+    let mut q = app
+        .world_mut()
+        .query_filtered::<(&Node, &BackgroundColor), With<NekoElement>>();
+    let mut trail_width = |app: &mut App| {
+        let widths: Vec<Val> = q
+            .iter(app.world())
+            .filter(|(_, c)| {
+                let c = c.0.to_srgba();
+                (c.red - trail_color.red).abs() < 0.01
+                    && (c.green - trail_color.green).abs() < 0.01
+                    && (c.blue - trail_color.blue).abs() < 0.01
+            })
+            .map(|(n, _)| n.width)
+            .collect();
+        assert_eq!(widths.len(), 1, "one trail bar");
+        match widths[0] {
+            Val::Percent(p) => p,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!((trail_width(&mut app) - 100.0).abs() < 0.01);
+
+    // A hit: the trail holds for 40% of 0.8s, then slides to the new value.
+    set_var(&mut app, tree, "hp", 60.0);
+    app.update();
+    app.update();
+    assert!((trail_width(&mut app) - 100.0).abs() < 0.01);
+    for _ in 0..6 {
+        app.update();
+    }
+    assert!((trail_width(&mut app) - 75.0).abs() < 0.01);
+}
+
+#[test]
+fn world_ui_hp_text_counts() {
+    let src = std::fs::read_to_string("assets/world_ui.neko_ui").unwrap();
+    let mut app = stepped_app(0.1);
+    let tree = spawn(&mut app, &src);
+    for (k, v) in [("max-hp", 80.0), ("hp", 80.0)] {
+        set_var(&mut app, tree, k, v);
+    }
+    let hp_text = |app: &mut App| {
+        texts(app, tree)
+            .into_iter()
+            .find(|t| t.ends_with(" / 80"))
+            .expect("hp text")
+    };
+    assert_eq!(hp_text(&mut app), "80 / 80");
+
+    // The text counts down over 0.6s instead of jumping.
+    set_var(&mut app, tree, "hp", 60.0);
+    app.update();
+    let mid = hp_text(&mut app);
+    let n: f64 = mid.split(' ').next().unwrap().parse().unwrap();
+    assert!(n > 60.0 && n < 80.0, "{mid}");
+    for _ in 0..6 {
+        app.update();
+    }
+    assert_eq!(hp_text(&mut app), "60 / 80");
+}

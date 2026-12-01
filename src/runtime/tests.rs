@@ -681,3 +681,541 @@ layout div { on load { play grow; } }
     r.update(0.5);
     assert_eq!(get(&r, e, "width"), Value::Pixels(125.0));
 }
+
+fn outgoing(r: &mut Runtime) -> Vec<Value> {
+    std::mem::take(&mut r.outgoing)
+        .into_iter()
+        .map(|e| e.value)
+        .collect()
+}
+
+#[test]
+fn inherited_fields() {
+    let mut r = rt(r#"
+var fade = 0.5;
+layout div {
+  opacity: $fade inherit;
+  color: red;
+  with p { text: "child"; }
+  with div {
+    opacity: 1;
+    with p { text: "grandchild"; }
+  }
+}
+"#);
+    let e = elems(&r);
+    let (root, child, mid, grandchild) = (e[0], e[1], e[2], e[3]);
+    assert_eq!(get(&r, root, "opacity"), Value::Number(0.5));
+    assert_eq!(get(&r, child, "opacity"), Value::Number(0.5));
+    // An element's own value wins, but does not stop the value from reaching
+    // its descendants.
+    assert_eq!(get(&r, mid, "opacity"), Value::Number(1.0));
+    assert_eq!(get(&r, grandchild, "opacity"), Value::Number(0.5));
+    // Properties without `inherit` are not passed down.
+    assert_eq!(get(&r, child, "color"), Value::Null);
+
+    // Changing the value marks the descendants for re-rendering.
+    r.take_dirty();
+    set(&mut r, "fade", 0.25);
+    assert_eq!(get(&r, grandchild, "opacity"), Value::Number(0.25));
+    let dirty = r.take_dirty();
+    for e in [root, child, mid, grandchild] {
+        let props = &dirty.iter().find(|(id, _)| *id == e).expect("dirty").1;
+        assert!(props.contains(&props::OPACITY));
+    }
+}
+
+#[test]
+fn inherited_styles_triggers_and_animations() {
+    let mut r = rt(r#"
+var big = false;
+style div +themed { color: blue inherit; }
+animation fade { time: 1s; keyframes { 0 { opacity: 0 inherit; } 1 { opacity: 1 inherit; } } }
+layout div {
+  class themed;
+  on load { play fade; }
+  on change($big) { font-size: 30px inherit; }
+  with p { text: "a"; }
+  with p if $big { text: "b"; }
+}
+"#);
+    let e = elems(&r);
+    let child = e[1];
+    assert_eq!(get(&r, child, "color"), Value::from("blue"));
+    r.update(0.5);
+    assert_eq!(get(&r, child, "opacity"), Value::Number(0.5));
+    assert_eq!(get(&r, child, "font-size"), Value::Null);
+
+    // Elements created later pick up the inherited values too.
+    r.take_dirty();
+    set(&mut r, "big", true);
+    let b = find_text(&r, "b");
+    assert_eq!(get(&r, child, "font-size"), Value::Pixels(30.0));
+    assert_eq!(get(&r, b, "font-size"), Value::Pixels(30.0));
+    let dirty = r.take_dirty();
+    let props = &dirty.iter().find(|(id, _)| *id == b).expect("dirty").1;
+    assert!(props.contains(&props::OPACITY));
+    assert!(props.contains(&props::FONT_SIZE));
+    assert!(props.contains(&props::COLOR));
+}
+
+#[test]
+fn css_aliases_resolve() {
+    let r = rt("layout div { position: absolute; border-width: 2px; background: red; }");
+    let e = elems(&r)[0];
+    assert_eq!(
+        r.resolve(e, props::POSITION_TYPE),
+        Some(&Value::from("absolute"))
+    );
+    assert_eq!(
+        r.resolve(e, props::BORDER_THICKNESS),
+        Some(&Value::Pixels(2.0))
+    );
+    assert_eq!(
+        r.resolve(e, props::BACKGROUND_COLOR),
+        Some(&Value::from("red"))
+    );
+}
+
+#[test]
+fn animation_end_and_then_emit() {
+    let mut r = rt(r#"
+animation a { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation b { time: 1s; keyframes { 0 { scale: 3; } } }
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } } }
+layout div {
+  on load { play a then emit "a done" then play b then emit "b done"; }
+  on animation-end local name { emit "ended " + $name; }
+  on animation-end(b) { emit "b ended"; }
+}
+layout div {
+  on load { play spin for 1.5s then emit "spun"; }
+  on animation-end { emit "spin ended"; }
+}
+"#);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+    r.update(1.0);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("a done"), Value::from("ended a")]
+    );
+    r.update(0.6);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("spun"), Value::from("spin ended")]
+    );
+    r.update(0.5);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![
+            Value::from("b done"),
+            Value::from("ended b"),
+            Value::from("b ended")
+        ]
+    );
+    // Nothing more once everything has ended.
+    r.update(5.0);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+}
+
+#[test]
+fn keyframe_emits() {
+    let mut r = rt(r#"
+var who = "x";
+animation step {
+  time: 1s;
+  keyframes {
+    0 { emit "start"; }
+    50% { scale: 2; emit "half " + $who; }
+    100% { scale: 1; emit "end"; }
+  }
+}
+animation loop {
+  time: 1s;
+  loop: true;
+  keyframes { 0 { emit "tick"; } 1 { scale: 1; } }
+}
+layout div { on load { play step; } }
+layout div { on load { play loop loop 3; } }
+"#);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("start"), Value::from("tick")]
+    );
+    r.update(0.6);
+    assert_eq!(outgoing(&mut r), vec![Value::from("half x")]);
+    r.update(0.6);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("end"), Value::from("tick")]
+    );
+    // Several cycles in one update still emit once per cycle, and not past
+    // the last cycle.
+    r.update(10.0);
+    assert_eq!(outgoing(&mut r), vec![Value::from("tick")]);
+}
+
+#[test]
+fn target_values_wait_for_animations() {
+    let mut r = rt(r#"
+var w = 10px;
+animation settle {
+  time: 1s;
+  keyframes { 0 { width: current; } 1 { width: target; } }
+}
+layout div {
+  width: $w target;
+  on target-changed(width) local v { play settle; emit "now " + $v; }
+}
+"#);
+    let e = elems(&r)[0];
+    // A new element shows its target.
+    assert_eq!(get(&r, e, "width"), Value::Pixels(10.0));
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // Changing the target alone does not move the shown value; the trigger
+    // plays an animation that does.
+    let slot = r.program.global_index["w"];
+    r.set_global(slot, Value::Pixels(50.0));
+    r.settle();
+    assert_eq!(get(&r, e, "width"), Value::Pixels(10.0));
+    assert_eq!(
+        r.resolve_target(e, props::WIDTH),
+        Some(&Value::Pixels(50.0))
+    );
+    assert_eq!(outgoing(&mut r), vec![Value::from("now 50px")]);
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(30.0));
+
+    // `target` is read live, so the end point follows the target.
+    let slot = r.program.global_index["w"];
+    r.set_global(slot, Value::Pixels(90.0));
+    r.settle();
+    // ...and the trigger restarted the animation from what was shown.
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(60.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(90.0));
+
+    // Animations do not fire `target-changed`.
+    outgoing(&mut r);
+    r.update(1.0);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // After `play none`, the last animated value stays.
+    set(&mut r, "w", Value::Pixels(5.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(47.5));
+}
+
+#[test]
+fn plain_values_set_current_and_target() {
+    let mut r = rt(r#"
+var w = 10px;
+layout div {
+  width: $w target;
+  on event local e if $e == "set" { width: 30px; }
+  on event local e if $e == "aim" { width: 70px target; }
+}
+"#);
+    let e = elems(&r)[0];
+    r.emit(Value::from("set"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(30.0));
+    assert_eq!(
+        r.resolve_target(e, props::WIDTH),
+        Some(&Value::Pixels(30.0))
+    );
+    r.emit(Value::from("aim"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(30.0));
+    assert_eq!(
+        r.resolve_target(e, props::WIDTH),
+        Some(&Value::Pixels(70.0))
+    );
+}
+
+#[test]
+fn keyframes_read_other_targets() {
+    let mut r = rt(r#"
+animation fit {
+  time: 1s;
+  keyframes { 0 { height: target.width * 0.5; } 1 { height: target.width * 0.5; } }
+}
+layout div { width: 80px; on load { play fit; } }
+"#);
+    let e = elems(&r)[0];
+    r.update(0.25);
+    assert_eq!(get(&r, e, "height"), Value::Pixels(40.0));
+}
+
+#[test]
+fn tracks_play_together() {
+    let mut r = rt(r#"
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+animation grow { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation big { time: 1s; keyframes { 0 { scale: 5; } } }
+layout div {
+  on load { play spin; play grow; }
+  on event local e if $e == "big" { play big; }
+  on event local e if $e == "stop" { play none; }
+}
+"#);
+    let e = elems(&r)[0];
+    r.update(0.5);
+    // Two animations on different properties run at the same time.
+    assert_eq!(get(&r, e, "rotation"), Value::Number(180.0));
+    assert_eq!(get(&r, e, "scale"), Value::Number(1.5));
+
+    // The latest `play` wins a shared property, and the other keeps going.
+    r.emit(Value::from("big"));
+    r.update(0.25);
+    assert_eq!(get(&r, e, "scale"), Value::Number(5.0));
+    assert_eq!(get(&r, e, "rotation"), Value::Number(270.0));
+    // `grow` finished and is fully covered by `big`, so it is gone.
+    r.update(1.0);
+    assert_eq!(r.elems[e].tracks.len(), 2);
+
+    r.emit(Value::from("stop"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "scale"), Value::Null);
+    assert_eq!(get(&r, e, "rotation"), Value::Null);
+    assert!(r.elems[e].tracks.is_empty());
+}
+
+#[test]
+fn replaying_moves_to_the_latest_track() {
+    let mut r = rt(r#"
+animation a { time: 10s; keyframes { 0 { width: 1px; } 1 { width: 1px; } } }
+animation b { time: 5s; keyframes { 0 { width: 2px; } 1 { width: 2px; } } }
+layout div {
+  on event local e if $e == "a" { play a; }
+  on event local e if $e == "b" { play b; }
+}
+"#);
+    let e = elems(&r)[0];
+    r.emit(Value::from("a"));
+    r.emit(Value::from("b"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(2.0));
+    r.update(3.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(2.0));
+    r.emit(Value::from("a"));
+    r.update(0.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(1.0));
+    // `b` still runs underneath until it ends, then is dropped.
+    r.update(3.0);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(1.0));
+    assert_eq!(r.elems[e].tracks.len(), 1);
+}
+
+#[test]
+fn and_starts_animations_together() {
+    let mut r = rt(r#"
+animation pulse { time: 2s; keyframes { 0 { scale: 2; } 1 { scale: 2; } } }
+animation glow { time: 1s; keyframes { 0 { color: red; } 1 { color: red; } } }
+animation fade-out { time: 1s; keyframes { 0 { opacity: 0.5; } 1 { opacity: 0.5; } } }
+layout div {
+  on load { play pulse and play glow then play fade-out then emit "done"; }
+}
+"#);
+    let e = elems(&r)[0];
+    assert_eq!(get(&r, e, "scale"), Value::Number(2.0));
+    assert_eq!(get(&r, e, "color"), Value::from("red"));
+    assert_eq!(get(&r, e, "opacity"), Value::Null);
+    // `then` waits for `glow`, the last animation of the group, not `pulse`.
+    r.update(1.0);
+    assert_eq!(get(&r, e, "opacity"), Value::Number(0.5));
+    assert_eq!(get(&r, e, "scale"), Value::Number(2.0));
+    // `fade-out` replaced `glow`'s track; `pulse` keeps going.
+    assert_eq!(get(&r, e, "color"), Value::Null);
+    r.update(1.0);
+    assert_eq!(outgoing(&mut r), vec![Value::from("done")]);
+}
+
+#[test]
+fn property_and_target_changed() {
+    let mut r = rt(r#"
+var w = 10px;
+var t = 10px;
+animation move { time: 1s; keyframes { 0 { width: 0px; } 1 { width: 100px; } } }
+layout div {
+  width: $w;
+  on property-changed(width) local v { emit "shown " + $v; }
+  on target-changed(width) local v { emit "target " + $v; }
+  on event local e if $e == "move" { play move; }
+}
+layout div {
+  width: $t target;
+  on property-changed(width) local v { emit "b shown " + $v; }
+  on target-changed(width) local v { emit "b target " + $v; }
+}
+"#);
+    // Nothing fires for the starting values.
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // A plain value changes both.
+    set(&mut r, "w", Value::Pixels(20.0));
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("shown 20px"), Value::from("target 20px")]
+    );
+
+    // Animations change only the shown value.
+    r.emit(Value::from("move"));
+    r.update(0.0);
+    assert_eq!(outgoing(&mut r), vec![Value::from("shown 0px")]);
+    r.update(0.5);
+    let out = outgoing(&mut r);
+    assert_eq!(out, vec![Value::from("shown 50px")]);
+    assert!(
+        !out.iter()
+            .any(|v| v.to_display_string().starts_with("target"))
+    );
+
+    // A value marked `target` changes only the target.
+    set(&mut r, "t", Value::Pixels(30.0));
+    assert_eq!(outgoing(&mut r), vec![Value::from("b target 30px")]);
+}
+
+#[test]
+fn play_continue_keeps_running_animations() {
+    let mut r = rt(r#"
+var hp = 100px;
+animation trail {
+  time: 1s;
+  keyframes { 0 { width: current; } 40% { width: current; } 100% { width: target; } }
+}
+layout div {
+  width: $hp target;
+  on target-changed(width) { play trail continue; }
+}
+"#);
+    let e = elems(&r)[0];
+    // A hit, then regeneration on every frame.
+    set(&mut r, "hp", Value::Pixels(50.0));
+    let mut hp = 50.0;
+    for _ in 0..30 {
+        hp += 0.1;
+        let slot = r.program.global_index["hp"];
+        r.set_global(slot, Value::Pixels(hp));
+        r.update(1.0 / 60.0);
+    }
+    // Half a second in, the trail is past its hold and on the way down.
+    let Value::Pixels(w) = get(&r, e, "width") else {
+        panic!()
+    };
+    assert!(w < 100.0 && w > hp, "{w}");
+    for _ in 0..30 {
+        hp += 0.1;
+        let slot = r.program.global_index["hp"];
+        r.set_global(slot, Value::Pixels(hp));
+        r.update(1.0 / 60.0);
+    }
+    // One second in, it reached the target, which kept moving. (Further
+    // changes start a new run, which holds before sliding again.)
+    let Value::Pixels(w) = get(&r, e, "width") else {
+        panic!()
+    };
+    assert!((w - hp).abs() < 0.5, "{w} vs {hp}");
+}
+
+#[test]
+fn property_trigger_loops_are_cut_off() {
+    let mut r = rt(r#"
+animation wobble { time: 1s; keyframes { 0 { width: 0px; } 1 { width: 10px; } } }
+layout div { on load { play wobble; } on property-changed(width) { play wobble; } }
+"#);
+    // Each frame restarts the animation; the update must still end.
+    r.update(0.1);
+    r.update(0.1);
+    let _ = elems(&r);
+}
+
+#[test]
+fn animation_stop_fires_for_every_reason() {
+    let mut r = rt(r#"
+animation a { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+layout div {
+  on event local e if $e == "a" { play a; }
+  on event local e if $e == "spin" { play spin; }
+  on event local e if $e == "none" { play none; }
+  on animation-stop local n { emit "stop " + $n; }
+  on animation-end local n { emit "end " + $n; }
+  on animation-stop(spin) { emit "spin stopped"; }
+}
+"#);
+    let send = |r: &mut Runtime, e: &str, dt: f32| {
+        r.emit(Value::from(e));
+        r.update(dt);
+        outgoing(r)
+            .into_iter()
+            .filter(|v| !v.to_display_string().starts_with(e))
+            .collect::<Vec<_>>()
+    };
+
+    // Running to the end fires both, once.
+    assert_eq!(send(&mut r, "a", 0.0), Vec::<Value>::new());
+    r.update(1.0);
+    assert_eq!(
+        outgoing(&mut r),
+        vec![Value::from("end a"), Value::from("stop a")]
+    );
+    r.update(1.0);
+    assert_eq!(outgoing(&mut r), Vec::<Value>::new());
+
+    // Restarting a running animation stops the old run.
+    send(&mut r, "a", 0.5);
+    assert_eq!(send(&mut r, "a", 0.0), vec![Value::from("stop a")]);
+
+    // `play none` stops everything still running, but not finished
+    // animations, which already stopped.
+    send(&mut r, "spin", 0.0);
+    r.update(1.0);
+    outgoing(&mut r);
+    assert_eq!(
+        send(&mut r, "none", 0.0),
+        vec![Value::from("stop spin"), Value::from("spin stopped")]
+    );
+}
+
+#[test]
+fn continue_takes_over_the_chain() {
+    let mut r = rt(r#"
+animation a { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+layout div {
+  on load { play a then emit "first"; }
+  on event local e if $e == "keep" { play a continue; }
+  on event local e if $e == "swap" { play a continue then emit "second"; }
+}
+"#);
+    r.emit(Value::from("keep"));
+    r.update(0.25);
+    r.emit(Value::from("swap"));
+    r.update(0.25);
+    outgoing(&mut r);
+    r.update(0.5);
+    // Not restarted, and the latest chain replaced the first one.
+    assert_eq!(outgoing(&mut r), vec![Value::from("second")]);
+}
+
+#[test]
+fn meta_properties_count_text() {
+    let mut r = rt(r#"
+var hp = 100;
+animation count { time: 1s; keyframes { 0 { meta-hp: current; } 1 { meta-hp: target; } } }
+layout p {
+  text: $hp;
+  meta-hp: $hp target;
+  on target-changed(meta-hp) { play count continue; }
+  on property-changed(meta-hp) local v { text: round($v); }
+}
+"#);
+    assert_eq!(texts(&r), vec!["100"]);
+    set(&mut r, "hp", 60);
+    r.update(0.5);
+    assert_eq!(texts(&r), vec!["80"]);
+    r.update(0.5);
+    assert_eq!(texts(&r), vec!["60"]);
+}

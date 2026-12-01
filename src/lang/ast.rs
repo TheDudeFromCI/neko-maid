@@ -101,6 +101,12 @@ pub struct PropAssign {
     pub name: Ident,
     /// The value.
     pub value: Expr,
+    /// Whether the value is passed down to descendants that do not set the
+    /// property themselves. (`name: value inherit;`)
+    pub inherit: bool,
+    /// Whether the value only sets the property's target, leaving the shown
+    /// value for animations to move. (`name: value target;`)
+    pub target: bool,
 }
 
 /// An `emit` statement.
@@ -155,8 +161,23 @@ pub struct PlayStmt {
     pub speed: Option<Expr>,
     /// The number of cycles to play. (`loop 2`)
     pub loops: Option<Expr>,
-    /// The play statement to run afterwards.
-    pub then: Option<Box<PlayStmt>>,
+    /// Whether to leave the animation alone if it is already running.
+    /// (`continue`)
+    pub cont: bool,
+    /// A play statement started at the same time. (`and play ...`) When
+    /// present, `then` belongs to it instead.
+    pub and: Option<Box<PlayStmt>>,
+    /// What to do afterwards.
+    pub then: Option<Box<Then>>,
+}
+
+/// A step after `then` in a `play` statement.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Then {
+    /// `then play ...`
+    Play(PlayStmt),
+    /// `then emit value [if cond] [then ...]`
+    Emit(EmitStmt, Option<Box<Then>>),
 }
 
 /// A selector part, such as `div +header !hidden`.
@@ -212,10 +233,21 @@ pub struct AnimationDef {
     pub name: Ident,
     /// Settings such as `time`, `loop` and `ease`.
     pub settings: Vec<PropAssign>,
-    /// The keyframes as `(position, properties)`, in source order.
-    pub keyframes: Vec<(KeyframePos, Vec<PropAssign>)>,
+    /// The keyframes, in source order.
+    pub keyframes: Vec<Keyframe>,
     /// The location.
     pub span: Span,
+}
+
+/// A keyframe of an animation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Keyframe {
+    /// The position.
+    pub pos: KeyframePos,
+    /// The animated properties.
+    pub props: Vec<PropAssign>,
+    /// Events emitted when the animation reaches the keyframe.
+    pub emits: Vec<EmitStmt>,
 }
 
 /// An expression with its location.

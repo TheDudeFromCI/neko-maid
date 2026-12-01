@@ -26,7 +26,6 @@ fn main() {
 #[derive(Component)]
 struct Stats {
     hp: f32,
-    hp_trail: f32,
     max_hp: f32,
     max_mp: f32,
     /// The phase of the mana animation.
@@ -125,7 +124,6 @@ fn setup(
             .entity(shape)
             .insert(Stats {
                 hp: max_hp,
-                hp_trail: max_hp,
                 max_hp,
                 max_mp: 50.0,
                 mp_phase: i as f32 * 2.0,
@@ -221,19 +219,12 @@ fn update_stats(time: Res<Time>, mut shapes: Query<&mut Stats>, mut trees: Query
     for mut stats in &mut shapes {
         let regen = if stats.hp <= 0.0 { stats.max_hp } else { 2.0 };
         stats.hp = (stats.hp + regen * dt).min(stats.max_hp);
-        // The trail catches up with the health bar after a short delay.
-        stats.hp_trail = if stats.hp_trail < stats.hp {
-            stats.hp
-        } else {
-            stats.hp_trail - (stats.hp_trail - stats.hp) * (3.0 * dt).min(1.0)
-        };
         stats.mp_phase += dt * 0.7;
 
         let Ok(mut tree) = trees.get_mut(stats.plate) else {
             continue;
         };
         tree.set_var("hp", stats.hp);
-        tree.set_var("hp-trail", stats.hp_trail);
         tree.set_var("max-hp", stats.max_hp);
         tree.set_var("max-mp", stats.max_mp);
         tree.set_var("mp", stats.max_mp * (0.55 + 0.45 * stats.mp_phase.sin()));

@@ -249,9 +249,12 @@ pub(crate) struct BoundEmit {
     pub frame: Id,
 }
 
-/// A running animation.
+/// An animation track of an element. Each `play` starts a track; for each
+/// property, the most recently started track wins.
 #[derive(Debug, Clone)]
 pub(crate) struct AnimState {
+    /// A unique id, to find the track again after tracks change.
+    pub id: u32,
     /// The animation, or `None` while waiting on `play none for ...`.
     pub anim: Option<u32>,
     /// Animation time since the animation started, scaled by `speed`.
@@ -268,14 +271,51 @@ pub(crate) struct AnimState {
     pub looping: bool,
     /// The easing function.
     pub ease: Ease,
-    /// The evaluated keyframes.
-    pub keyframes: Vec<(f32, Vec<(PropId, Value)>)>,
+    /// The keyframes, evaluated as far as possible when the track started.
+    pub keyframes: Vec<(f32, Vec<(PropId, KfVal)>)>,
+    /// The values the track currently sets.
+    pub values: Vec<(PropId, Value)>,
     /// How long to play before moving on to the next queued animation.
     pub limit: Option<f32>,
-    /// The animations queued with `then`.
-    pub queue: VecDeque<PlayStep>,
+    /// The steps queued with `then`.
+    pub queue: VecDeque<ChainStep>,
     /// Whether the animation finished and is holding its last frame.
     pub finished: bool,
+    /// The animated properties that are passed down to descendants.
+    pub inherit: Vec<PropId>,
+    /// How far keyframe emits have run, in eased cycles. Starts below 0 so
+    /// that emits at position 0 run when the animation starts.
+    pub emit_pos: f32,
+}
+
+/// A keyframe value.
+#[derive(Debug, Clone)]
+pub(crate) enum KfVal {
+    /// A value computed when the track started.
+    Fixed(Value),
+    /// A value that reads `target`, computed on every frame. Holds the
+    /// values of its other references, captured when the track started.
+    Live(Arc<CExpr>, SmallVec<[Value; 4]>),
+}
+
+/// A step of a `play ... then ...` chain.
+#[derive(Debug, Clone)]
+pub(crate) enum ChainStep {
+    /// Play an animation.
+    Play(PlayStep),
+    /// Play an animation together with the previous one. (`and play`)
+    And(PlayStep),
+    /// Emit an event.
+    Emit {
+        /// The value.
+        value: ExprSrc,
+        /// The condition.
+        cond: Option<ExprSrc>,
+        /// The frame the statement was declared in.
+        frame: Id,
+        /// The trigger's `local` binding, if any.
+        arg: Option<(u32, Value)>,
+    },
 }
 
 /// One evaluated step of a `play ... then play ...` chain.
@@ -289,6 +329,8 @@ pub(crate) struct PlayStep {
     pub speed: f32,
     /// The `loop` count.
     pub loops: Option<f32>,
+    /// Whether to leave the animation alone if it is already running.
+    pub cont: bool,
 }
 
 /// Easing functions.
@@ -330,10 +372,26 @@ pub(crate) struct Elem {
     pub fields: Vec<(PropId, BSrc)>,
     /// Properties assigned by `on` blocks.
     pub overrides: Vec<(PropId, Value)>,
-    /// Properties set by the running animation.
+    /// The fields marked `inherit`.
+    pub inherit_fields: SmallVec<[PropId; 2]>,
+    /// The `on` block assignments marked `inherit`.
+    pub inherit_overrides: SmallVec<[PropId; 2]>,
+    /// The fields marked `target`.
+    pub target_fields: SmallVec<[PropId; 2]>,
+    /// The `on` block assignments marked `target`.
+    pub target_overrides: SmallVec<[PropId; 2]>,
+    /// The shown values of properties whose value is marked `target`. Only
+    /// animations change them.
+    pub held: Vec<(PropId, Value)>,
+    /// Properties set by the animation tracks, with the latest track's value.
     pub anim_values: Vec<(PropId, Value)>,
-    /// The running animation.
-    pub anim: Option<AnimState>,
+    /// The animated properties that are passed down to descendants.
+    pub anim_inherit: SmallVec<[PropId; 2]>,
+    /// The animation tracks, oldest first.
+    pub tracks: Vec<AnimState>,
+    /// `property-changed` and `target-changed` triggers: the property, the
+    /// trigger, whether it watches the target, and the last seen value.
+    pub prop_watch: SmallVec<[(PropId, u16, bool, Value); 1]>,
     /// The style candidates, sorted by style index.
     pub cands: Vec<Cand>,
     /// Properties that need to be re-applied.
@@ -364,6 +422,11 @@ pub struct OutgoingEvent {
 /// The maximum number of event dispatch rounds per update, guarding against
 /// `on event` handlers that endlessly emit new events.
 const MAX_EVENT_ROUNDS: usize = 64;
+
+/// The maximum number of `property-changed` and `target-changed` triggers
+/// fired per update, guarding against handlers that keep changing the
+/// property they watch.
+pub(crate) const MAX_PROPERTY_TRIGGERS: usize = 4096;
 
 /// The live state of a NekoMaid UI tree.
 pub(crate) struct Runtime {
@@ -411,6 +474,12 @@ pub(crate) struct Runtime {
     pub pending_loads: Vec<(Id, u16)>,
     /// Elements with a running animation.
     pub animating: Vec<Id>,
+    /// The next animation track id.
+    pub next_track: u32,
+    /// Properties watched by `property-changed` that may have changed.
+    pub prop_checks: Vec<(Id, PropId)>,
+    /// `property-changed` and `target-changed` triggers fired this update.
+    pub prop_fires: usize,
     /// Events for the engine.
     pub outgoing: Vec<OutgoingEvent>,
     /// Evaluation errors that were already reported.
@@ -458,6 +527,9 @@ impl Runtime {
             pending_events: VecDeque::new(),
             pending_loads: Vec::new(),
             animating: Vec::new(),
+            next_track: 0,
+            prop_checks: Vec::new(),
+            prop_fires: 0,
             outgoing: Vec::new(),
             reported: HashSet::new(),
         };
@@ -679,7 +751,10 @@ impl Runtime {
                 self.changed(id, old);
             }
 
-            if self.effects.is_empty() && self.behavior_dirty.is_empty() {
+            if self.effects.is_empty()
+                && self.behavior_dirty.is_empty()
+                && self.prop_checks.is_empty()
+            {
                 break;
             }
             let effects = std::mem::take(&mut self.effects);
@@ -689,6 +764,10 @@ impl Runtime {
             let behavior = std::mem::take(&mut self.behavior_dirty);
             for e in behavior {
                 self.update_behavior(e);
+            }
+            let checks = std::mem::take(&mut self.prop_checks);
+            for (e, p) in checks {
+                self.check_property_changed(e, p);
             }
         }
     }
@@ -814,6 +893,7 @@ impl Runtime {
 
     /// Advances animations and settles all pending changes.
     pub fn update(&mut self, dt: f32) {
+        self.prop_fires = 0;
         if !self.animating.is_empty() {
             self.tick_animations(dt);
         }

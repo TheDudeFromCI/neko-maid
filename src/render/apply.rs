@@ -886,6 +886,7 @@ fn apply_single(
                         ("right", Justify::Right),
                         ("center", Justify::Center),
                         ("justified", Justify::Justified),
+                        ("justify", Justify::Justified),
                     ],
                 )
             }

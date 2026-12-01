@@ -14,6 +14,7 @@ one wins.
 - [Variables](#variables)
 - [Layouts](#layouts)
 - [Styles](#styles)
+- [Inheritance](#inheritance)
 - [Classes](#classes)
 - [Widgets](#widgets)
 - [Conditions and Loops](#conditions-and-loops)
@@ -21,6 +22,7 @@ one wins.
 - [Events](#events)
 - [Triggers](#triggers)
 - [Animations](#animations)
+- [Targets](#targets)
 - [Imports](#imports)
 - [Properties](#properties)
 - [Functions](#functions)
@@ -207,11 +209,14 @@ wins. Property values in styles can use global variables and the style's own
 
 Properties are resolved in this order, highest priority first:
 
-1. Values from a running animation.
+1. Values from a running animation. (The latest `play` wins.)
 2. Values set by `on` blocks.
 3. Fields of the element.
 4. Matching styles, later ones first.
-5. The property's default.
+5. A value inherited from an ancestor. (See [Inheritance](#inheritance).)
+6. The property's default.
+
+A value marked `target` is not shown directly; see [Targets](#targets).
 
 ### Selectors
 
@@ -242,6 +247,53 @@ style effect if $god-mode {
   color: blue;
 }
 ```
+
+## Inheritance
+
+Add `inherit` after a value to pass it down to every descendant that does not
+set the property itself, directly or through a style.
+
+```nekomaid
+var fade = 1;
+
+layout div {
+  // The whole panel fades together.
+  opacity: $fade inherit;
+
+  with p { text: "Faded with the panel."; }
+  with p {
+    // Its own value wins.
+    opacity: 1;
+    text: "Always opaque.";
+  }
+}
+```
+
+`inherit` works anywhere a property is set: on elements, in styles, in `on`
+blocks and in animation keyframes. An animation that sets a property with
+`inherit` in any of its keyframes passes the animated value down.
+
+```nekomaid
+style div +dark-theme { color: white inherit; }
+
+animation fade-out {
+  time: 0.3s;
+  keyframes {
+    0 { opacity: 1 inherit; }
+    1 { opacity: 0 inherit; }
+  }
+}
+```
+
+An element without its own value takes the value of the nearest ancestor
+whose own value is marked `inherit`. Ancestors that set the property without
+`inherit` are skipped, so in the example above, children of the "Always
+opaque" paragraph would still fade with the panel. To change the value for a
+whole branch, set it with `inherit` on the branch's root.
+
+Widget inputs cannot be inherited. Inheritance follows the elements as they
+are drawn, so children placed into a widget's output inherit from the
+widget's elements around them.
 
 ## Classes
 
@@ -481,7 +533,7 @@ layout p {
 ```nekomaid
 on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
-  play <animation> [for <time>] [at <speed>] [loop <count>] [then play ...];
+  play <animation> [for <time>] [at <speed>] [loop <count>] [continue] [and play ...] [then play ... | then emit ...];
   emit <value> [if <condition>];
 }
 ```
@@ -494,6 +546,10 @@ on <trigger> [local <name>] [if <condition>] {
 | `class-removed(name)`| The class is removed from the element.         | The class name        |
 | `changed(expr)`      | The value of the expression changes. Also `change(expr)`. | The new value |
 | `push(expr)`         | The list gets longer.                          | The last item         |
+| `animation-end`      | An animation of the element ends. Also `animation-end(name)` for one animation. | The animation name |
+| `animation-stop`     | An animation of the element stops for any reason: it ends, or it is stopped by `play none` or by being played again. Also `animation-stop(name)`. | The animation name |
+| `property-changed(name)` | The property's shown value changes, including by animations. | The new value |
+| `target-changed(name)` | The property's [target](#targets) changes. Animations do not change targets. | The new target |
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.
@@ -550,9 +606,26 @@ Keyframes may be written in any order. Numbers, pixels,
 percentages and colors are interpolated; other values switch at the keyframe.
 Animated values override every other source of a property.
 
-`play <name>` replaces the element's current animation, and `play none`
-stops animating and restores the element's normal property values. The
-options can be given in any order:
+Each `play` starts the animation on a new track, so an element can run
+several animations at once. When two tracks animate the same property, the
+most recent `play` wins. Playing an animation that is already running
+restarts it on a new track, so it wins over everything playing before it.
+`play none` stops every track and restores the element's
+normal property values. A finished animation holds its last frame until
+another `play` covers it or `play none` stops it.
+
+```nekomaid
+on load { play spin; play pulse; }   // both run
+```
+
+`and` starts several animations at once, and a `then` after them waits for
+the last one:
+
+```nekomaid
+play pulse and play glow then play fade-out;   // fade-out starts when glow ends
+```
+
+The options of `play` can be given in any order:
 
 - `for <time>` plays for a number of real (wall clock) seconds, then moves
   on to `then`.
@@ -560,6 +633,10 @@ options can be given in any order:
   `at 0.5` half as fast. It does not change how long `for` lasts.
 - `loop <count>` plays exactly that many cycles, even if the animation does
   not normally loop.
+- `continue` leaves the animation alone if it is already running, instead
+  of restarting it. A `then` chain written with it replaces the running
+  animation's chain; without one, the running animation keeps its own. A
+  finished animation that holds its last frame starts again.
 
 How long an animation plays before `then`:
 
@@ -577,6 +654,135 @@ play fade-in at 0.5 then play pulse;
 play pulse loop 2 then play idle;
 ```
 
+### Events from animations
+
+Animations can tell the engine, and the UI's own `on event` blocks, how far
+along they are, in three ways.
+
+`then emit` emits an event when the step before it ends. It can be
+followed by more steps.
+
+```nekomaid
+play pop-out then emit "closed";
+play shake then emit "shaken" if $loud then play idle;
+```
+
+`emit` inside a keyframe emits an event each time the animation reaches that
+keyframe, including on every cycle of a looping animation. Positions count
+eased time, so an emit fires together with the keyframe values it is written
+with. Keyframe emits can use global variables.
+
+```nekomaid
+animation attack {
+  time: 0.6s;
+  keyframes {
+    0 { translate-x: 0px; }
+    40% { translate-x: 30px; emit "hit"; }
+    100% { translate-x: 0px; }
+  }
+}
+```
+
+`on animation-end` runs when an animation of the element ends: when it
+finishes its cycles, or when its `for` time runs out. It does not run for
+looping animations without `for` or `loop`, or for animations that are
+stopped early. Use `animation-end(name)` to react to a single animation;
+`local` gives the name of the animation that ended.
+
+`on animation-stop` runs whenever an animation stops for any reason: when it
+ends (right after `animation-end`), when `play none` stops it, or when playing
+it again restarts it. It runs once per run; an animation that ended and holds
+its last frame does not stop again later.
+
+```nekomaid
+layout div {
+  on load { play pop-in; }
+  on animation-end(pop-in) { play idle; }
+  on animation-end local name { emit "finished " + $name; }
+}
+```
+
+## Targets
+
+Marking a value with `target` sets where a property *should* be without
+changing what is shown. Only animations move the shown value, so changes can
+be animated with keyframes that read `current` and `target`:
+
+```nekomaid
+var hp = 1;
+
+animation settle {
+  time: 0.3s;
+  ease: ease-out;
+  keyframes {
+    0 { width: current; }
+    1 { width: target; }
+  }
+}
+
+layout div {
+  width: $hp * 100% target;
+  on target-changed(width) { play settle; }
+}
+```
+
+- A plain value (without `target`) sets both the shown value and the target,
+  as usual.
+- A value marked `target` only sets the target. Changing it never changes the
+  shown value outside of an animation; nothing moves until an animation does.
+- A property with no shown value yet, such as on a new element, starts out
+  showing its target.
+- When an animation lets go of a property whose value is marked `target`, the
+  last animated value stays shown.
+
+Inside keyframes:
+
+| Keyword          | Value                                                              |
+| ---------------- | ------------------------------------------------------------------ |
+| `current`        | The value shown when the animation started.                        |
+| `target`         | The property's target, read on every frame, so the animation follows it when it changes. |
+| `current.<name>` | The shown value of another property when the animation started.    |
+| `target.<name>`  | The target of another property, read on every frame.               |
+
+```nekomaid
+animation keep-shape {
+  keyframes { 0 { height: target.width * 75%; } }
+}
+```
+
+`on target-changed(name)` fires when a property's target changes, whether by
+a plain value or one marked `target`, and `on property-changed(name)` when its
+shown value changes, including on every frame an animation moves it. A plain
+value changes both. Their `local` is the new value.
+
+When a target changes often, such as a health bar that regenerates a little
+every frame, use `play ... continue` so the animation is not restarted on
+every change. Since `target` is read on every frame, the running animation
+still ends at the latest target:
+
+```nekomaid
+animation trail {
+  time: 0.8s;
+  keyframes {
+    0 { width: current; }
+    40% { width: current; }   // hold for a moment, then slide
+    100% { width: target; }
+  }
+}
+
+layout div {
+  width: $hp * 100% target;
+  on target-changed(width) { play trail continue; }
+}
+```
+
+Avoid playing an animation from `property-changed` of a property that the
+animation itself moves: it would restart on every frame. NekoMaid stops such
+loops and reports them.
+
+The `target` flag can be combined with `inherit`, in either
+order; children inherit the shown value.
+
 ## Imports
 
 ```nekomaid
@@ -592,6 +798,18 @@ it are reloaded.
 ## Properties
 
 Lengths accept pixels (`10px` or `10`), percentages (`50%`) and `auto`.
+
+Common CSS names work too, and mean the same as their NekoMaid names:
+
+| CSS name                                   | NekoMaid name                         |
+| ------------------------------------------ | ------------------------------------- |
+| `position`                                 | `position-type`                       |
+| `text-align`                               | `justify`                             |
+| `background`                               | `background-color`                    |
+| `border-width`                             | `border-thickness`                    |
+| `border-<side>-width`                      | `border-thickness-<side>`             |
+| `border-<side>-color`                      | `border-color-<side>`                 |
+| `border-<top/bottom>-<left/right>-radius`  | `border-radius-<top/bottom>-<left/right>` |
 
 **Layout:** `display` (flex, grid, block, none), `box-sizing`,
 `position-type` (relative, absolute), `overflow`, `overflow-x`, `overflow-y`
@@ -610,14 +828,14 @@ Lengths accept pixels (`10px` or `10`), percentages (`50%`) and `auto`.
 **Colors and borders:** `background-color`, `border-color` (and `-top`,
 `-left`, `-right`, `-bottom`), `border-radius` (and `-top-left`,
 `-top-right`, `-bottom-left`, `-bottom-right`), `opacity` (0 to 1; multiplies
-the element's own colors and is not inherited by children).
+the element's own colors; add [`inherit`](#inheritance) to fade children too).
 
 **Transform:** `rotation` (degrees), `scale`, `scale-x`, `scale-y`,
 `translate-x`, `translate-y`.
 
 **Text (`p`, `span`, `text-input`):** `text`, `color`, `font` (an asset
 path), `font-size`, `line-height`, `font-smoothing` (none, antialiased),
-`justify` (left, right, center, justified), `line-break` (word, char,
+`justify` (left, right, center, justified or justify), `line-break` (word, char,
 word-or-char, nowrap).
 
 **Images (`img`):** `src`, `tint`, `flip-x`, `flip-y`, `mode` (auto,
@@ -629,6 +847,39 @@ stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 **Interactive widgets:** `disabled`, `value`, `min`, `max`, `step`
 (sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
 `placeholder`, `placeholder-color`, `max-length` (text inputs).
+
+### Metadata properties
+
+Properties whose names start with `meta-` are never drawn, and no built-in
+property will ever use the prefix. Otherwise they work like any other
+property: they can be set on elements, in styles and in `on` blocks, marked
+`inherit` or `target`, animated and interpolated, and watched with
+`property-changed` and `target-changed`.
+
+They are useful for animating values that cannot be animated directly. Text,
+for example, cannot be interpolated, but a number can:
+
+```nekomaid
+animation count {
+  time: 0.5s;
+  ease: ease-out;
+  keyframes {
+    0 { meta-hp: current; }
+    1 { meta-hp: target; }
+  }
+}
+
+layout p {
+  text: $hp;                        // until the first change
+  meta-hp: $hp target;
+  on target-changed(meta-hp) { play count continue; }
+  on property-changed(meta-hp) local shown { text: round($shown) + " HP"; }
+}
+```
+
+Metadata properties can be read in keyframes (`current.meta-hp`,
+`target.meta-hp`) and through the `local` of `property-changed` and
+`target-changed`, but not in other expressions.
 
 ## Functions
 
