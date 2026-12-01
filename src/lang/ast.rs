@@ -136,7 +136,7 @@ pub struct Trigger {
 /// An action inside an `on` block.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
-    /// `play anim [for duration] [then play ...];`
+    /// `play anim [for duration] [at speed] [then play ...];`
     Play(PlayStmt),
     /// `name: expr;`
     Set(PropAssign),
@@ -151,6 +151,8 @@ pub struct PlayStmt {
     pub animation: Ident,
     /// How long to play the animation for before running `then`.
     pub duration: Option<Expr>,
+    /// The speed multiplier. (`at 1.5`)
+    pub speed: Option<Expr>,
     /// The play statement to run afterwards.
     pub then: Option<Box<PlayStmt>>,
 }

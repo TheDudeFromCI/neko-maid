@@ -607,3 +607,36 @@ layout p { text: $double + $magic-number; }
     set(&mut r, "score", 5);
     assert_eq!(texts(&r), vec!["13"]);
 }
+
+#[test]
+fn play_speed() {
+    let mut r = rt(r#"
+animation spinner {
+  time: 1s;
+  loop: true;
+  keyframes { 0 { rotation: 0; } 1 { rotation: 360; } }
+}
+animation fade-in { time: 1s; keyframes { 0 { opacity: 0; } 1 { opacity: 1; } } }
+animation pulse { keyframes { 0 { scale: 2; } } }
+layout div { on load { play spinner for 1.5s at 1.5; } }
+layout div { on load { play fade-in at 0.5 then play pulse; } }
+"#);
+    let e = elems(&r);
+
+    // 0.5 real seconds at 1.5x is 0.75 of a cycle.
+    r.update(0.5);
+    assert_eq!(get(&r, e[0], "rotation"), Value::Number(270.0));
+    // At half speed, the 1 second fade is only a quarter done.
+    assert_eq!(get(&r, e[1], "opacity"), Value::Number(0.25));
+
+    // `for` counts real seconds, not animation time.
+    r.update(0.9);
+    assert!(get(&r, e[0], "rotation") != Value::Null);
+    r.update(0.1);
+    assert_eq!(get(&r, e[0], "rotation"), Value::Null);
+
+    // The fade takes 2 real seconds, then `pulse` starts.
+    assert_eq!(get(&r, e[1], "scale"), Value::Null);
+    r.update(0.5);
+    assert_eq!(get(&r, e[1], "scale"), Value::Number(2.0));
+}

@@ -244,3 +244,24 @@ fn top_level_locals_are_read_only_globals() {
     assert!(err("var a = 1; local a = 2;").contains("already defined"));
     assert!(err("local a = $b; local b = $a;").contains("depends on itself"));
 }
+
+#[test]
+fn play_speed_must_not_be_negative() {
+    let anim = "animation a { keyframes { 0 { rotation: 0; } } }";
+    assert!(
+        err(&format!(
+            "{anim} layout div {{ on load {{ play a at -1; }} }}"
+        ))
+        .contains("speed")
+    );
+    assert!(
+        err(&format!(
+            "{anim} layout div {{ on load {{ play a at fast; }} }}"
+        ))
+        .contains("speed")
+    );
+    compile_src(&format!(
+        "{anim} var s = 2; layout div {{ on load {{ play a at $s; }} }}"
+    ))
+    .unwrap();
+}

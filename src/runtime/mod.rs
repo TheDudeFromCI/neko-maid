@@ -254,8 +254,12 @@ pub(crate) struct BoundEmit {
 pub(crate) struct AnimState {
     /// The animation, or `None` while waiting on `play none for ...`.
     pub anim: Option<u32>,
-    /// Seconds since the animation started.
+    /// Animation time since the animation started, scaled by `speed`.
     pub elapsed: f32,
+    /// Real seconds since the animation started, for `for`.
+    pub real: f32,
+    /// The speed multiplier from `at`.
+    pub speed: f32,
     /// The cycle duration.
     pub time: f32,
     /// Whether the animation loops.
@@ -267,9 +271,20 @@ pub(crate) struct AnimState {
     /// How long to play before moving on to the next queued animation.
     pub limit: Option<f32>,
     /// The animations queued with `then`.
-    pub queue: VecDeque<(Option<u32>, Option<f32>)>,
+    pub queue: VecDeque<PlayStep>,
     /// Whether the animation finished and is holding its last frame.
     pub finished: bool,
+}
+
+/// One evaluated step of a `play ... then play ...` chain.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PlayStep {
+    /// The animation, or `None` for `play none`.
+    pub anim: Option<u32>,
+    /// The `for` duration in seconds.
+    pub limit: Option<f32>,
+    /// The `at` speed multiplier.
+    pub speed: f32,
 }
 
 /// Easing functions.

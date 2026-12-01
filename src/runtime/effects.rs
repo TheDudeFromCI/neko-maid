@@ -150,11 +150,28 @@ impl Runtime {
         let mut queue = VecDeque::new();
         let mut cur = Some(play);
         while let Some(p) = cur {
-            let dur = p
+            let limit = p
                 .duration
                 .as_ref()
                 .and_then(|d| self.eval_in(d, frame, arg).as_f32());
-            queue.push_back((p.anim, dur));
+            let speed = match &p.speed {
+                Some(s) => {
+                    let v = self.eval_in(s, frame, arg);
+                    match v.as_f32() {
+                        Some(n) if n >= 0.0 => n,
+                        _ => {
+                            self.report(format!("`at` expects a speed of 0 or more, found {v}"));
+                            1.0
+                        }
+                    }
+                }
+                None => 1.0,
+            };
+            queue.push_back(PlayStep {
+                anim: p.anim,
+                limit,
+                speed,
+            });
             cur = p.then.as_deref();
         }
         let first = queue.pop_front().unwrap();
@@ -162,12 +179,8 @@ impl Runtime {
     }
 
     /// Starts an animation, replacing any running one.
-    fn begin_anim(
-        &mut self,
-        elem: Id,
-        (anim, limit): (Option<u32>, Option<f32>),
-        queue: VecDeque<(Option<u32>, Option<f32>)>,
-    ) {
+    fn begin_anim(&mut self, elem: Id, step: PlayStep, queue: VecDeque<PlayStep>) {
+        let PlayStep { anim, limit, speed } = step;
         let Some(e) = self.elems.get_mut(elem) else {
             return;
         };
@@ -192,6 +205,8 @@ impl Runtime {
         let mut state = AnimState {
             anim,
             elapsed: 0.0,
+            real: 0.0,
+            speed,
             time: 1.0,
             looping: false,
             ease: Ease::Linear,
@@ -236,7 +251,8 @@ impl Runtime {
             };
             match &mut el.anim {
                 Some(a) if !a.finished || a.limit.is_some() => {
-                    a.elapsed += dt;
+                    a.elapsed += dt * a.speed;
+                    a.real += dt;
                     true
                 }
                 _ => false,
@@ -246,7 +262,7 @@ impl Runtime {
         for e in list {
             let a = self.elems[e].anim.as_ref().unwrap();
             if let Some(limit) = a.limit
-                && a.elapsed >= limit
+                && a.real >= limit
             {
                 let mut queue = a.queue.clone();
                 match queue.pop_front() {

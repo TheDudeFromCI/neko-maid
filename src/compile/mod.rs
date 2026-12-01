@@ -209,6 +209,8 @@ pub(crate) struct PlayTpl {
     pub anim: Option<u32>,
     /// How long to play before running `then`.
     pub duration: Option<ExprSrc>,
+    /// The speed multiplier.
+    pub speed: Option<ExprSrc>,
     /// The next play statement.
     pub then: Option<Box<PlayTpl>>,
 }
@@ -1278,6 +1280,18 @@ impl Compiler {
             Some(d) => Some(self.expr(d)?),
             None => None,
         };
+        let speed = match &p.speed {
+            Some(s) => Some(self.expr(s)?),
+            None => None,
+        };
+        if let Some(ExprSrc::Const(v)) = &speed
+            && !v.as_f64().is_some_and(|n| n >= 0.0)
+        {
+            return Err(NekoError::new(
+                p.speed.as_ref().unwrap().span,
+                format!("`at` expects a speed of 0 or more, found {v}"),
+            ));
+        }
         let then = match &p.then {
             Some(t) => Some(Box::new(self.play(t)?)),
             None => None,
@@ -1285,6 +1299,7 @@ impl Compiler {
         Ok(PlayTpl {
             anim,
             duration,
+            speed,
             then,
         })
     }

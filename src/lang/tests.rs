@@ -248,3 +248,30 @@ fn top_level_locals() {
     assert!(matches!(m.items[1], Item::Local(_)));
     assert!(matches!(m.items[2], Item::Local(_)));
 }
+
+#[test]
+fn play_speed() {
+    let m = parse(
+        "layout div { on load { play spinner for 1.5s at 1.5; play fade-in at 0.5 then play pulse; } }",
+    )
+    .unwrap();
+    let Item::Layout(l) = &m.items[0] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &l.body[0] else {
+        panic!()
+    };
+    let Action::Play(a) = &t.actions[0] else {
+        panic!()
+    };
+    assert!(a.duration.is_some() && a.speed.is_some());
+    let Action::Play(b) = &t.actions[1] else {
+        panic!()
+    };
+    assert!(b.duration.is_none() && b.speed.is_some());
+    assert!(b.then.as_ref().unwrap().speed.is_none());
+
+    // Either order works, but not twice.
+    parse("layout div { on load { play a at 2 for 1s; } }").unwrap();
+    assert!(parse("layout div { on load { play a at 2 at 3; } }").is_err());
+}

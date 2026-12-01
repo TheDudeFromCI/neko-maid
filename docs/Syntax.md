@@ -481,7 +481,7 @@ layout p {
 ```nekomaid
 on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
-  play <animation> [for <time>] [then play ...];
+  play <animation> [for <time>] [at <speed>] [then play ...];
   emit <value> [if <condition>];
 }
 ```
@@ -546,7 +546,14 @@ percentages and colors are interpolated; other values switch at the keyframe.
 Animated values override every other source of a property.
 
 `play <name>` replaces the element's current animation. `for <time>` stops
-it after the given time and continues with `then`. `play none` stops
+it after the given time and continues with `then`. `at <speed>` multiplies
+the animation's speed: `at 2` plays twice as fast and `at 0.5` half as fast.
+`for` always counts real seconds, regardless of the speed.
+
+```nekomaid
+play spinner for 1.5s at 1.5;
+play fade-in at 0.5 then play pulse;
+``` `play none` stops
 animating and restores the element's normal property values. An animation
 that does not loop holds its last frame when it finishes.
 
