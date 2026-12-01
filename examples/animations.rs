@@ -3,6 +3,7 @@
 //! - Space: toggles `$star`.
 //! - E: emits an event to the UI.
 //! - M: pushes a message onto the `$messages` list.
+//! - R: emits the `"spin"` event, which replays a timed animation.
 
 use bevy::prelude::*;
 use neko_maid::prelude::*;
@@ -34,6 +35,9 @@ fn controls(
         if keys.just_pressed(KeyCode::KeyE) {
             *counter += 1;
             tree.emit(format!("found treasure #{}", *counter));
+        }
+        if keys.just_pressed(KeyCode::KeyR) {
+            tree.emit("spin");
         }
         if keys.just_pressed(KeyCode::KeyM) {
             *counter += 1;

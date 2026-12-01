@@ -51,19 +51,37 @@ layout div {
   justify-content: center;
   row-gap: 24px;
 
-  // Spins quickly for 1.5 seconds after loading, then stops.
   with div {
-    width: 48px;
-    height: 48px;
-    border-thickness: 6px;
-    border-radius: 24px;
-    border-color: white;
-    border-color-top: #ff8000;
+    column-gap: 32px;
+    align-items: center;
 
-    on load {
-      play spin
-        for 1.5s
-        then play none;
+    // A loading spinner that spins forever.
+    with div {
+      width: 48px;
+      height: 48px;
+      border-thickness: 6px;
+      border-radius: 24px;
+      border-color: white;
+      border-color-top: #ff8000;
+
+      on load { play spin; }
+    }
+
+    // Spins at half speed for 1.5 seconds, then pulses twice and stops.
+    // (Press R.)
+    with div {
+      width: 40px;
+      height: 40px;
+      border-radius: 6px;
+      background-color: #ff8000;
+
+      on event local e if $e == "spin" {
+        play spin
+          for 1.5s
+          at 0.5
+          then play pulse loop 2
+          then play none;
+      }
     }
   }
 
