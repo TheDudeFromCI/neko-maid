@@ -8,6 +8,8 @@ use neko_maid::prelude::*;
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), NekoMaidPlugin));
+    // Normally added by `TextPlugin`; needed by UIs that set `font`.
+    app.init_asset::<Font>();
     app
 }
 
@@ -476,4 +478,70 @@ fn world_ui_hp_text_counts() {
         app.update();
     }
     assert_eq!(hp_text(&mut app), "60 / 80");
+}
+
+/// Loads an example UI, with its single import inlined.
+fn example_source(file: &str, import: &str) -> String {
+    let main = std::fs::read_to_string(format!("assets/{file}.neko_ui")).unwrap();
+    let imported = std::fs::read_to_string(format!("assets/{import}.neko_ui")).unwrap();
+    let main = main.replace(&format!("import \"{import}\";"), "");
+    format!("{imported}\n{main}")
+}
+
+#[test]
+fn locale_example_translates_everything() {
+    let mut app = app();
+    let tree = spawn(&mut app, &example_source("locale", "locale_strings"));
+    let entry = |pairs: &[(&str, Value)]| Value::dict(pairs.iter().cloned());
+    set_var(&mut app, tree, "username", "Neko");
+    set_var(&mut app, tree, "formal", true);
+    for e in [
+        entry(&[
+            ("key", "welcome".into()),
+            ("name", "Neko".into()),
+            ("formal", true.into()),
+        ]),
+        entry(&[
+            ("key", "found".into()),
+            ("name", "".into()),
+            ("count", 1.into()),
+        ]),
+        entry(&[("key", "mail".into()), ("count", 0.into())]),
+        entry(&[("key", "quest".into()), ("quest", 1.into())]),
+    ] {
+        app.world_mut()
+            .get_mut::<NekoUITree>(tree)
+            .unwrap()
+            .push_var("log", e);
+        app.update();
+    }
+    let log = |app: &mut App| -> Vec<String> {
+        let t = texts(app, tree);
+        let start = t
+            .iter()
+            .position(|s| s == "Events" || s == "Ereignisse")
+            .unwrap();
+        t[start + 1..].to_vec()
+    };
+    assert_eq!(
+        log(&mut app),
+        vec![
+            "Quest complete: Find the Lost Cat!",
+            "No new messages.",
+            "Traveler found a single coin.",
+            "Welcome back, Neko. It is an honor to see you again.",
+        ]
+    );
+
+    // Changing the language translates the events logged earlier too.
+    set_var(&mut app, tree, "lang", "Deutsch");
+    assert_eq!(
+        log(&mut app),
+        vec![
+            "Quest abgeschlossen: Die verlorene Katze finden!",
+            "Keine neuen Nachrichten.",
+            "Reisender hat eine einzige Münze gefunden.",
+            "Willkommen zurück, Neko. Es ist mir eine Ehre, Sie wiederzusehen.",
+        ]
+    );
 }

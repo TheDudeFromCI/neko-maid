@@ -1,0 +1,47 @@
+// A game menu that only describes its structure: elements, classes, text and
+// the events its buttons send. Its colors, fonts, decorations, layout details
+// and animations all come from the themes in `themes/`, through the widgets
+// of `themes/kit.neko_ui`. The buttons at the bottom switch themes live.
+
+import "themes/kit";
+
+layout menu-screen {
+  with menu-frame {
+    with menu-title {
+      text: "Neko Quest";
+      subtitle: "A tale of whiskers and steel";
+    }
+
+    with div {
+      class menu-list;
+
+      with menu-button { text: "Continue"; emit "continue" on click; }
+      with menu-button { text: "New Game"; emit "new game" on click; }
+      with menu-button { text: "Load Game"; emit "load game" on click; }
+      with menu-button { text: "Quit"; emit "quit" on click; }
+    }
+
+    with div {
+      class settings;
+
+      with div {
+        class setting;
+        with p { class setting-label; text: "Music"; }
+        with slider { min: 0; max: 1; step: 0.05; value: 0.7; }
+      }
+
+      with div {
+        class setting;
+        with p { class setting-label; text: "Subtitles"; }
+        with checkbox { class checked if $value; }
+      }
+    }
+
+    with theme-picker;
+
+    with p {
+      class footer;
+      text: "v1.0 - Made with NekoMaid";
+    }
+  }
+}

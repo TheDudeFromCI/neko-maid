@@ -1,0 +1,142 @@
+// Connects the menu in `themes.neko_ui` to the themes in this folder.
+//
+// The menu only uses the widgets below. Each one shows the active theme's
+// version of itself, and plays the active theme's animations. Every theme
+// switches itself on with its own variable (`$arcade`, `$parchment` and
+// `$glass`), and only styles anything while it is on.
+//
+// To add a theme: write it like the others, import it here, and add it to
+// each widget and to the theme picker.
+
+import "arcade";
+import "parchment";
+import "glass";
+
+// Layout shared by every theme. The themes add everything else.
+style div +screen {
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+style div +decoration {
+  position-type: absolute;
+  left: 0px;
+  top: 0px;
+  width: 100%;
+  height: 100%;
+}
+style div +frame { flex-direction: column; }
+style div +frame-content { flex-direction: column; }
+style div +title-block { flex-direction: column; }
+style div +menu-list { flex-direction: column; }
+style div +settings { flex-direction: column; }
+style div +setting {
+  align-items: center;
+  justify-content: space-between;
+}
+style div +theme-picker {
+  justify-content: center;
+  column-gap: 10px;
+}
+
+// The whole screen, with the theme's backdrop behind the content.
+def menu-screen {
+  layout div {
+    class screen;
+
+    with arcade-screen if $arcade;
+    with parchment-screen if $parchment;
+    with glass-screen if $glass;
+
+    output;
+  }
+}
+
+// The menu panel, with the theme's decorations behind the content. It plays
+// the theme's entrance whenever a theme is switched on.
+def menu-frame {
+  layout div {
+    class frame;
+
+    on load if $arcade { play arcade-boot; }
+    on load if $parchment { play parchment-unroll; }
+    on load if $glass { play glass-enter; }
+    on change($arcade) if $arcade { play arcade-boot; }
+    on change($parchment) if $parchment { play parchment-unroll; }
+    on change($glass) if $glass { play glass-enter; }
+
+    with arcade-frame if $arcade;
+    with parchment-frame if $parchment;
+    with glass-frame if $glass;
+
+    with div {
+      class frame-content;
+      output;
+    }
+  }
+}
+
+def menu-title {
+  input text = "";
+  input subtitle = "";
+
+  layout div {
+    class title-block;
+
+    with arcade-title if $arcade { text: $text; subtitle: $subtitle; }
+    with parchment-title if $parchment { text: $text; subtitle: $subtitle; }
+    with glass-title if $glass { text: $text; subtitle: $subtitle; }
+  }
+}
+
+def menu-button {
+  input text = "";
+
+  layout button {
+    class menu-button;
+
+    on class-added(hover) if $arcade { play arcade-pulse; }
+    on class-removed(hover) if $arcade { play none; }
+    on class-added(hover) if $parchment { play parchment-indent; }
+    on class-removed(hover) if $parchment { play parchment-outdent; }
+    on class-added(hover) if $glass { play glass-lift; }
+    on class-removed(hover) if $glass { play glass-settle; }
+
+    with p {
+      class menu-button-label;
+      text: $text;
+    }
+  }
+}
+
+// Buttons that switch themes. The game sets the variables they ask for.
+def theme-picker {
+  layout div {
+    class theme-picker;
+
+    with theme-choice { name: "arcade"; label: "Arcade"; active: $arcade; }
+    with theme-choice { name: "parchment"; label: "Parchment"; active: $parchment; }
+    with theme-choice { name: "glass"; label: "Glass"; active: $glass; }
+  }
+}
+
+def theme-choice {
+  input name = "";
+  input label = "";
+  input active = false;
+
+  layout button {
+    class theme-choice;
+    class active if $active;
+
+    emit { set: "arcade", value: $name == "arcade" } on click;
+    emit { set: "parchment", value: $name == "parchment" } on click;
+    emit { set: "glass", value: $name == "glass" } on click;
+
+    with p {
+      class theme-choice-label;
+      text: $label;
+    }
+  }
+}

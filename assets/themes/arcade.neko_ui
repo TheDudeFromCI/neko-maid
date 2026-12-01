@@ -1,0 +1,239 @@
+// Neon arcade: a dark screen with sliding scanlines, sharp corners, and
+// glowing magenta and cyan that never stop moving.
+//
+// Like every theme, it only applies while its variable is on. Its constants, widgets
+// and animations are prefixed with `arcade-`, because all themes are loaded
+// side by side and their names must not collide.
+
+var arcade = true;
+
+local arcade-pink = #ff2fd0;
+local arcade-cyan = #2ff3ff;
+local arcade-yellow = #ffe066;
+local arcade-ink = #0b0221;
+local arcade-dim = #3b1d6e;
+
+style div +screen if $arcade { background-color: #07011a; }
+
+style div +frame if $arcade {
+  width: 460px;
+  padding: 30px;
+  background-color: #12052ee6;
+}
+style div +frame-content if $arcade { row-gap: 22px; }
+
+style p if $arcade {
+  font-size: 18px;
+  color: $arcade-cyan;
+}
+
+style div +title-block if $arcade { align-items: center; }
+
+style div +menu-list if $arcade { row-gap: 10px; }
+style button +menu-button if $arcade {
+  padding: 10px;
+  padding-left: 16px;
+  border-thickness: 2px;
+  border-color: $arcade-cyan;
+}
+style button +menu-button +hover if $arcade {
+  background-color: $arcade-pink;
+  border-color: $arcade-pink;
+  with p { color: $arcade-ink; }
+}
+
+style div +settings if $arcade {
+  row-gap: 10px;
+  padding: 12px;
+  border-thickness: 2px;
+  border-color: $arcade-dim;
+}
+style p +setting-label if $arcade {
+  font-size: 15px;
+  color: $arcade-pink;
+}
+style slider if $arcade {
+  width: 200px;
+  height: 6px;
+  background-color: $arcade-dim;
+  thumb-color: $arcade-cyan;
+  thumb-size: 16px;
+  thumb-radius: 0px;
+}
+style checkbox if $arcade {
+  width: 22px;
+  height: 22px;
+  border-thickness: 2px;
+  border-color: $arcade-cyan;
+}
+style checkbox +checked if $arcade {
+  background-color: $arcade-pink;
+  border-color: $arcade-pink;
+}
+
+style button +theme-choice if $arcade {
+  padding: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-thickness: 2px;
+  border-color: $arcade-dim;
+}
+style button +theme-choice +active if $arcade { border-color: $arcade-cyan; }
+style button +theme-choice +hover if $arcade { border-color: $arcade-pink; }
+style p +theme-choice-label if $arcade { font-size: 14px; }
+
+style p +footer if $arcade {
+  font-size: 12px;
+  color: #6b4fa0;
+  justify: center;
+}
+
+// Plays when the theme is switched on.
+animation arcade-boot {
+  time: 0.7s;
+
+  keyframes {
+    0% { opacity: 0 inherit; scale-y: 0.02; }
+    30% { opacity: 1 inherit; scale-y: 0.02; }
+    60% { scale-y: 1; }
+    70% { opacity: 0.3 inherit; }
+    80% { opacity: 1 inherit; }
+    100% { opacity: 1 inherit; scale-y: 1; }
+  }
+}
+
+// A menu button under the pointer.
+animation arcade-pulse {
+  time: 0.6s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { scale: 1; }
+    0.5 { scale: 1.04; }
+    1 { scale: 1; }
+  }
+}
+
+animation arcade-glow {
+  time: 1.2s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { border-color: #ff2fd0; }
+    0.5 { border-color: #6a1258; }
+    1 { border-color: #ff2fd0; }
+  }
+}
+
+animation arcade-scan {
+  time: 3s;
+  loop: true;
+
+  keyframes {
+    0 { top: 0%; }
+    1 { top: 100%; }
+  }
+}
+
+animation arcade-title-cycle {
+  time: 2.4s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { color: #2ff3ff; }
+    0.5 { color: #ff2fd0; }
+    1 { color: #2ff3ff; }
+  }
+}
+
+animation arcade-blink {
+  time: 1s;
+  loop: true;
+
+  keyframes {
+    0% { opacity: 1; }
+    50% { opacity: 1; }
+    51% { opacity: 0; }
+    100% { opacity: 0; }
+  }
+}
+
+// Scanlines over the whole screen, and a bright line sweeping down.
+def arcade-screen {
+  layout div {
+    class decoration;
+
+    with div for local i of 0..24 {
+      position-type: absolute;
+      left: 0px;
+      top: percent($i * 100 / 24);
+      width: 100%;
+      height: 2px;
+      background-color: #2ff3ff0c;
+    }
+
+    with div {
+      position-type: absolute;
+      left: 0px;
+      width: 100%;
+      height: 3px;
+      background-color: #ff2fd040;
+
+      on load { play arcade-scan; }
+    }
+  }
+}
+
+// A glowing outline with bracket corners.
+def arcade-frame {
+  layout div {
+    class decoration;
+    border-thickness: 3px;
+
+    on load { play arcade-glow; }
+
+    with arcade-corner { top: -10px; left: -10px; border-thickness-top: 4px; border-thickness-left: 4px; }
+    with arcade-corner { top: -10px; right: -10px; border-thickness-top: 4px; border-thickness-right: 4px; }
+    with arcade-corner { bottom: -10px; left: -10px; border-thickness-bottom: 4px; border-thickness-left: 4px; }
+    with arcade-corner { bottom: -10px; right: -10px; border-thickness-bottom: 4px; border-thickness-right: 4px; }
+  }
+}
+
+def arcade-corner {
+  layout div {
+    position-type: absolute;
+    width: 26px;
+    height: 26px;
+    border-thickness: 0px;
+    border-color: $arcade-cyan;
+  }
+}
+
+def arcade-title {
+  input text = "";
+  input subtitle = "";
+
+  layout div {
+    flex-direction: column;
+    align-items: center;
+    row-gap: 10px;
+
+    with p {
+      font-size: 42px;
+      text: upper($text);
+
+      on load { play arcade-title-cycle; }
+    }
+
+    with p {
+      font-size: 14px;
+      color: $arcade-yellow;
+      text: "> " + upper($subtitle) + " <";
+
+      on load { play arcade-blink; }
+    }
+  }
+}

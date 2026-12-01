@@ -1,0 +1,117 @@
+// All of the text of the locale example, by language. The game code never
+// sees any of it.
+//
+// To add a language, add another block: the language menu lists the keys of
+// `$strings`, so it shows up without recompiling anything.
+//
+// Placeholders like `{name}`, `{count}` and `{quest}` are filled in by the UI.
+// A message can also be a dict of variants:
+//   - `formal` / `casual`, picked by the "Formal speech" checkbox.
+//   - `zero` / `one` / `many`, picked by `{count}`. (`zero` is optional.)
+
+local strings = {
+  "English": {
+    title: "Adventurer's Journal",
+    language: "Language",
+    name: "Name",
+    name-placeholder: "Your name",
+    anonymous: "Traveler",
+    coins: "Coins",
+    formal: "Formal speech",
+    events: "Events",
+    empty: "Nothing has happened yet.",
+    actions: {
+      welcome: "Greet",
+      found: "Find coins",
+      quest: "Finish quest",
+      mail: "Check mail",
+      clear: "Clear",
+    },
+    welcome: {
+      formal: "Welcome back, {name}. It is an honor to see you again.",
+      casual: "Hey {name}, welcome back!",
+    },
+    found: {
+      zero: "{name} searched everywhere, but found nothing.",
+      one: "{name} found a single coin.",
+      many: "{name} found {count} coins.",
+    },
+    quest: "Quest complete: {quest}!",
+    quests: ["Slay the Dragon", "Find the Lost Cat", "Deliver the Letter"],
+    mail: {
+      zero: "No new messages.",
+      one: "You have one new message.",
+      many: "You have {count} new messages.",
+    },
+  },
+
+  "Español": {
+    title: "Diario del Aventurero",
+    language: "Idioma",
+    name: "Nombre",
+    name-placeholder: "Tu nombre",
+    anonymous: "Viajero",
+    coins: "Monedas",
+    formal: "Trato formal",
+    events: "Sucesos",
+    empty: "Todavía no ha pasado nada.",
+    actions: {
+      welcome: "Saludar",
+      found: "Buscar monedas",
+      quest: "Terminar misión",
+      mail: "Ver correo",
+      clear: "Borrar",
+    },
+    welcome: {
+      formal: "Bienvenido de nuevo, {name}. Es un honor volver a verle.",
+      casual: "¡Hola, {name}! ¡Bienvenido de nuevo!",
+    },
+    found: {
+      zero: "{name} buscó por todas partes, pero no encontró nada.",
+      one: "{name} encontró una sola moneda.",
+      many: "{name} encontró {count} monedas.",
+    },
+    quest: "¡Misión completada: {quest}!",
+    quests: ["Matar al dragón", "Encontrar al gato perdido", "Entregar la carta"],
+    mail: {
+      zero: "No hay mensajes nuevos.",
+      one: "Tienes un mensaje nuevo.",
+      many: "Tienes {count} mensajes nuevos.",
+    },
+  },
+
+  "Deutsch": {
+    title: "Tagebuch des Abenteurers",
+    language: "Sprache",
+    name: "Name",
+    name-placeholder: "Dein Name",
+    anonymous: "Reisender",
+    coins: "Münzen",
+    formal: "Förmliche Anrede",
+    events: "Ereignisse",
+    empty: "Bisher ist nichts passiert.",
+    actions: {
+      welcome: "Grüßen",
+      found: "Münzen suchen",
+      quest: "Quest abschließen",
+      mail: "Post lesen",
+      clear: "Leeren",
+    },
+    welcome: {
+      formal: "Willkommen zurück, {name}. Es ist mir eine Ehre, Sie wiederzusehen.",
+      casual: "Hey {name}, schön, dass du wieder da bist!",
+    },
+    found: {
+      zero: "{name} hat überall gesucht, aber nichts gefunden.",
+      one: "{name} hat eine einzige Münze gefunden.",
+      many: "{name} hat {count} Münzen gefunden.",
+    },
+    quest: "Quest abgeschlossen: {quest}!",
+    quests: ["Den Drachen besiegen", "Die verlorene Katze finden", "Den Brief überbringen"],
+    mail: {
+      zero: "Keine neuen Nachrichten.",
+      one: "Du hast eine neue Nachricht.",
+      many: "Du hast {count} neue Nachrichten.",
+    },
+  },
+};

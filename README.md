@@ -92,6 +92,8 @@ cargo run --example board
 cargo run --example slots
 cargo run --example stress
 cargo run --example world_ui
+cargo run --example locale
+cargo run --example themes
 ```
 
 ### Features
