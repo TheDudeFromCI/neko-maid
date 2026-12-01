@@ -211,6 +211,8 @@ pub(crate) struct PlayTpl {
     pub duration: Option<ExprSrc>,
     /// The speed multiplier.
     pub speed: Option<ExprSrc>,
+    /// The number of cycles to play.
+    pub loops: Option<ExprSrc>,
     /// The next play statement.
     pub then: Option<Box<PlayTpl>>,
 }
@@ -1292,6 +1294,18 @@ impl Compiler {
                 format!("`at` expects a speed of 0 or more, found {v}"),
             ));
         }
+        let loops = match &p.loops {
+            Some(s) => Some(self.expr(s)?),
+            None => None,
+        };
+        if let Some(ExprSrc::Const(v)) = &loops
+            && !v.as_f64().is_some_and(|n| n >= 0.0)
+        {
+            return Err(NekoError::new(
+                p.loops.as_ref().unwrap().span,
+                format!("`loop` expects a number of loops of 0 or more, found {v}"),
+            ));
+        }
         let then = match &p.then {
             Some(t) => Some(Box::new(self.play(t)?)),
             None => None,
@@ -1300,6 +1314,7 @@ impl Compiler {
             anim,
             duration,
             speed,
+            loops,
             then,
         })
     }

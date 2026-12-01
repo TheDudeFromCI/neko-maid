@@ -481,7 +481,7 @@ layout p {
 ```nekomaid
 on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
-  play <animation> [for <time>] [at <speed>] [then play ...];
+  play <animation> [for <time>] [at <speed>] [loop <count>] [then play ...];
   emit <value> [if <condition>];
 }
 ```
@@ -545,17 +545,32 @@ Keyframe positions go from `0` to `1` (or `0%` to `100%`). Numbers, pixels,
 percentages and colors are interpolated; other values switch at the keyframe.
 Animated values override every other source of a property.
 
-`play <name>` replaces the element's current animation. `for <time>` stops
-it after the given time and continues with `then`. `at <speed>` multiplies
-the animation's speed: `at 2` plays twice as fast and `at 0.5` half as fast.
-`for` always counts real seconds, regardless of the speed.
+`play <name>` replaces the element's current animation, and `play none`
+stops animating and restores the element's normal property values. The
+options can be given in any order:
+
+- `for <time>` plays for a number of real (wall clock) seconds, then moves
+  on to `then`.
+- `at <speed>` multiplies the animation's speed: `at 2` is twice as fast and
+  `at 0.5` half as fast. It does not change how long `for` lasts.
+- `loop <count>` plays exactly that many cycles, even if the animation does
+  not normally loop.
+
+How long an animation plays before `then`:
+
+| Animation            | With `for`                                        | Without `for`                          |
+| -------------------- | ------------------------------------------------- | -------------------------------------- |
+| Looping              | Plays as many cycles as fit in the time.          | Plays forever and never reaches `then`. |
+| Not looping          | Plays once, then holds its last frame until the time runs out. | Plays once.                |
+| With `loop <count>`  | Plays its cycles, then holds its last frame until the time runs out. | Plays its cycles.   |
+
+An animation with nothing after it holds its last frame once it ends.
 
 ```nekomaid
 play spinner for 1.5s at 1.5;
 play fade-in at 0.5 then play pulse;
-``` `play none` stops
-animating and restores the element's normal property values. An animation
-that does not loop holds its last frame when it finishes.
+play pulse loop 2 then play idle;
+```
 
 ## Imports
 

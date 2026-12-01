@@ -265,3 +265,18 @@ fn play_speed_must_not_be_negative() {
     ))
     .unwrap();
 }
+
+#[test]
+fn play_loop_count_must_not_be_negative() {
+    let anim = "animation a { keyframes { 0 { rotation: 0; } } }";
+    assert!(
+        err(&format!(
+            "{anim} layout div {{ on load {{ play a loop -1; }} }}"
+        ))
+        .contains("loop")
+    );
+    compile_src(&format!(
+        "{anim} layout div {{ on load {{ play a loop 2; }} }}"
+    ))
+    .unwrap();
+}

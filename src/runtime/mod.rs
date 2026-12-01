@@ -260,6 +260,8 @@ pub(crate) struct AnimState {
     pub real: f32,
     /// The speed multiplier from `at`.
     pub speed: f32,
+    /// The number of cycles from `loop`. Overrides the animation's `loop`.
+    pub cycles: Option<f32>,
     /// The cycle duration.
     pub time: f32,
     /// Whether the animation loops.
@@ -285,6 +287,8 @@ pub(crate) struct PlayStep {
     pub limit: Option<f32>,
     /// The `at` speed multiplier.
     pub speed: f32,
+    /// The `loop` count.
+    pub loops: Option<f32>,
 }
 
 /// Easing functions.

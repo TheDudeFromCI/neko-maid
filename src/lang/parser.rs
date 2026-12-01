@@ -393,7 +393,7 @@ impl Parser {
     /// Parses a play statement after the `play` keyword.
     fn play(&mut self) -> PResult<PlayStmt> {
         let animation = self.ident("an animation name or `none`")?;
-        let (mut duration, mut speed) = (None, None);
+        let (mut duration, mut speed, mut loops) = (None, None, None);
         loop {
             let span = self.span();
             if self.eat_word("for") {
@@ -406,6 +406,11 @@ impl Parser {
                     return Err(NekoError::new(span, "duplicate `at` in `play`"));
                 }
                 speed = Some(self.expr()?);
+            } else if self.eat_word("loop") {
+                if loops.is_some() {
+                    return Err(NekoError::new(span, "duplicate `loop` in `play`"));
+                }
+                loops = Some(self.expr()?);
             } else {
                 break;
             }
@@ -420,6 +425,7 @@ impl Parser {
             animation,
             duration,
             speed,
+            loops,
             then,
         })
     }

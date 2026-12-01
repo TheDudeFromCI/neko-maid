@@ -167,10 +167,26 @@ impl Runtime {
                 }
                 None => 1.0,
             };
+            let loops = match &p.loops {
+                Some(l) => {
+                    let v = self.eval_in(l, frame, arg);
+                    match v.as_f32() {
+                        Some(n) if n >= 0.0 => Some(n),
+                        _ => {
+                            self.report(format!(
+                                "`loop` expects a number of loops of 0 or more, found {v}"
+                            ));
+                            None
+                        }
+                    }
+                }
+                None => None,
+            };
             queue.push_back(PlayStep {
                 anim: p.anim,
                 limit,
                 speed,
+                loops,
             });
             cur = p.then.as_deref();
         }
@@ -180,7 +196,12 @@ impl Runtime {
 
     /// Starts an animation, replacing any running one.
     fn begin_anim(&mut self, elem: Id, step: PlayStep, queue: VecDeque<PlayStep>) {
-        let PlayStep { anim, limit, speed } = step;
+        let PlayStep {
+            anim,
+            limit,
+            speed,
+            loops,
+        } = step;
         let Some(e) = self.elems.get_mut(elem) else {
             return;
         };
@@ -207,6 +228,7 @@ impl Runtime {
             elapsed: 0.0,
             real: 0.0,
             speed,
+            cycles: loops,
             time: 1.0,
             looping: false,
             ease: Ease::Linear,
@@ -281,7 +303,14 @@ impl Runtime {
             }
             self.sample_anim(e);
             let a = self.elems[e].anim.as_mut().unwrap();
-            if !a.looping && a.elapsed >= a.time && a.anim.is_some() && a.limit.is_none() {
+            // Animations end after `loop n` cycles, or after one cycle if they
+            // do not loop. With `for`, they hold their last frame until it ends.
+            let end = match a.cycles {
+                Some(n) => Some(n * a.time),
+                None if !a.looping => Some(a.time),
+                None => None,
+            };
+            if end.is_some_and(|end| a.elapsed >= end) && a.anim.is_some() && a.limit.is_none() {
                 // Finished: hold the last frame, or continue with `then`.
                 a.finished = true;
                 let mut queue = a.queue.clone();
@@ -311,7 +340,19 @@ impl Runtime {
             return;
         }
         let mut t = a.elapsed / a.time;
-        t = if a.looping { t.fract() } else { t.min(1.0) };
+        t = match a.cycles {
+            // The last frame of the final cycle.
+            Some(n) if t >= n => {
+                if n > 0.0 && n.fract() == 0.0 {
+                    1.0
+                } else {
+                    n.fract()
+                }
+            }
+            Some(_) => t.fract(),
+            None if a.looping => t.fract(),
+            None => t.min(1.0),
+        };
         t = match a.ease {
             Ease::Linear => t,
             Ease::In => t * t,

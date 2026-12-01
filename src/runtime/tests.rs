@@ -640,3 +640,31 @@ layout div { on load { play fade-in at 0.5 then play pulse; } }
     r.update(0.5);
     assert_eq!(get(&r, e[1], "scale"), Value::Number(2.0));
 }
+
+#[test]
+fn play_loop_count() {
+    let mut r = rt(r#"
+animation pulse { time: 1s; keyframes { 0 { scale: 1; } 1 { scale: 2; } } }
+animation spin { time: 1s; loop: true; keyframes { 0 { rotation: 0; } 1 { rotation: 360; } } }
+animation idle { keyframes { 0 { scale: 5; } } }
+layout div { on load { play pulse loop 2 then play idle; } }
+layout div { on load { play spin loop 1 at 2 then play idle; } }
+layout div { on load { play pulse loop 2 for 3s then play idle; } }
+"#);
+    let e = elems(&r);
+
+    // A non-looping animation repeats for the given number of cycles.
+    r.update(1.5);
+    assert_eq!(get(&r, e[0], "scale"), Value::Number(1.5));
+    // A looping animation stops after its cycles. (At 2x speed, 1 cycle is 0.5s.)
+    assert_eq!(get(&r, e[1], "scale"), Value::Number(5.0));
+    assert_eq!(get(&r, e[1], "rotation"), Value::Null);
+
+    r.update(0.6);
+    assert_eq!(get(&r, e[0], "scale"), Value::Number(5.0));
+
+    // With `for`, the last frame is held until the time runs out.
+    assert_eq!(get(&r, e[2], "scale"), Value::Number(2.0));
+    r.update(1.0);
+    assert_eq!(get(&r, e[2], "scale"), Value::Number(5.0));
+}

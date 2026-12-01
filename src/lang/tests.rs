@@ -275,3 +275,21 @@ fn play_speed() {
     parse("layout div { on load { play a at 2 for 1s; } }").unwrap();
     assert!(parse("layout div { on load { play a at 2 at 3; } }").is_err());
 }
+
+#[test]
+fn play_loop_count() {
+    let m = parse("layout div { on load { play pulse loop 2 then play idle; } }").unwrap();
+    let Item::Layout(l) = &m.items[0] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &l.body[0] else {
+        panic!()
+    };
+    let Action::Play(p) = &t.actions[0] else {
+        panic!()
+    };
+    assert!(p.loops.is_some());
+    assert_eq!(p.then.as_ref().unwrap().animation.name, "idle");
+    parse("layout div { on load { play a loop 3 at 2 for 5s; } }").unwrap();
+    assert!(parse("layout div { on load { play a loop 1 loop 2; } }").is_err());
+}
