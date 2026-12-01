@@ -212,7 +212,8 @@ pub struct AnimationDef {
     pub name: Ident,
     /// Settings such as `time`, `loop` and `ease`.
     pub settings: Vec<PropAssign>,
-    /// The keyframes as `(position, properties)`.
+    /// The keyframes as `(position, properties)`, sorted by position.
+    /// Positions are not yet normalized; percentages are divided by 100.
     pub keyframes: Vec<(f64, Vec<PropAssign>)>,
     /// The location.
     pub span: Span,

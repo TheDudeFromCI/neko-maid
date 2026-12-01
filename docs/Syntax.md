@@ -541,7 +541,10 @@ animation spin {
 }
 ```
 
-Keyframe positions go from `0` to `1` (or `0%` to `100%`). Numbers, pixels,
+Keyframe positions can use any scale. They are normalized so that the first
+keyframe is the start of the animation and the last keyframe is the end:
+`0, 5, 10` is the same as `0, 0.5, 1` or `0%, 50%, 100%`. Keyframes may be
+written in any order. Numbers, pixels,
 percentages and colors are interpolated; other values switch at the keyframe.
 Animated values override every other source of a property.
 

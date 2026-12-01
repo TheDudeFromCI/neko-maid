@@ -524,12 +524,6 @@ impl Parser {
                             ));
                         }
                     };
-                    if !(0.0..=1.0).contains(&pos) {
-                        return Err(NekoError::new(
-                            kspan,
-                            "keyframe positions must be between 0 and 1 (or 0% and 100%)",
-                        ));
-                    }
                     self.expect(&Tok::LBrace)?;
                     let mut props = Vec::new();
                     while !self.eat(&Tok::RBrace) {

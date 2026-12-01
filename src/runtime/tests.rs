@@ -668,3 +668,16 @@ layout div { on load { play pulse loop 2 for 3s then play idle; } }
     r.update(1.0);
     assert_eq!(get(&r, e[2], "scale"), Value::Number(5.0));
 }
+
+#[test]
+fn normalized_keyframes_animate() {
+    let mut r = rt(r#"
+animation grow { time: 1s; keyframes { 0 { width: 0px; } 5 { width: 50px; } 10 { width: 200px; } } }
+layout div { on load { play grow; } }
+"#);
+    let e = elems(&r)[0];
+    r.update(0.25);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(25.0));
+    r.update(0.5);
+    assert_eq!(get(&r, e, "width"), Value::Pixels(125.0));
+}

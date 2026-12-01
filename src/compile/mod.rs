@@ -1473,13 +1473,23 @@ impl Compiler {
                 }
             }
         }
+        // Keyframe positions are normalized so the first keyframe is at 0 and
+        // the last is at 1: `0, 5, 10` becomes `0, 0.5, 1`.
+        let first = a.keyframes.first().map(|k| k.0).unwrap_or(0.0);
+        let last = a.keyframes.last().map(|k| k.0).unwrap_or(0.0);
+        let range = last - first;
         for (pos, props) in &a.keyframes {
+            let pos = if range > 0.0 {
+                (pos - first) / range
+            } else {
+                0.0
+            };
             let mut out = Vec::new();
             for p in props {
                 let id = self.prop(&p.name.name);
                 out.push((id, self.expr(&p.value)?));
             }
-            anim.keyframes.push((*pos as f32, out));
+            anim.keyframes.push((pos as f32, out));
         }
         if anim.keyframes.is_empty() {
             return Err(NekoError::new(

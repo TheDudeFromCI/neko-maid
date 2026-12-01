@@ -280,3 +280,27 @@ fn play_loop_count_must_not_be_negative() {
     ))
     .unwrap();
 }
+
+#[test]
+fn keyframes_are_normalized() {
+    let positions = |src: &str| {
+        compile_src(src).unwrap().animations[0]
+            .keyframes
+            .iter()
+            .map(|k| k.0)
+            .collect::<Vec<_>>()
+    };
+    let kf = |keys: &str| {
+        let frames: String = keys
+            .split(' ')
+            .map(|k| format!("{k} {{ rotation: 0; }} "))
+            .collect();
+        format!("animation a {{ keyframes {{ {frames} }} }}")
+    };
+    assert_eq!(positions(&kf("0 5 10")), vec![0.0, 0.5, 1.0]);
+    assert_eq!(positions(&kf("10 0 5")), vec![0.0, 0.5, 1.0]);
+    assert_eq!(positions(&kf("0 0.25 1")), vec![0.0, 0.25, 1.0]);
+    assert_eq!(positions(&kf("0% 50% 100%")), vec![0.0, 0.5, 1.0]);
+    assert_eq!(positions(&kf("100 200 300 500")), vec![0.0, 0.25, 0.5, 1.0]);
+    assert_eq!(positions(&kf("7")), vec![0.0]);
+}
