@@ -6,6 +6,7 @@ use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
 use super::apply::NekoInteractive;
+use super::navigation::NekoNavigation;
 use crate::compile::props::{self, InteractionKind, NativeKind, native_class};
 use crate::runtime::Runtime;
 use crate::runtime::arena::Id;
@@ -20,7 +21,7 @@ pub struct NekoFocus {
 }
 
 /// Runs `f` on the runtime of an element entity.
-fn with_runtime(
+pub(super) fn with_runtime(
     entity: Entity,
     elements: &Query<&NekoElement>,
     trees: &mut Query<&mut NekoUITree>,
@@ -64,6 +65,30 @@ fn set_focus(
     });
 }
 
+/// Updates the shared focus and sends the corresponding widget interactions.
+pub(super) fn change_focus(
+    focus: &mut NekoFocus,
+    target: Option<Entity>,
+    elements: &Query<&NekoElement>,
+    trees: &mut Query<&mut NekoUITree>,
+) {
+    if focus.entity == target {
+        return;
+    }
+    if let Some(old) = focus.entity {
+        set_focus(old, false, elements, trees);
+    }
+    focus.entity = target;
+    if let Some(target) = target {
+        set_focus(target, true, elements, trees);
+    }
+}
+
+pub(super) fn toggle_checkbox(rt: &mut Runtime, id: Id) {
+    let checked = rt.intrinsic(id).is_some_and(Value::truthy);
+    rt.set_intrinsic(id, Value::Bool(!checked));
+}
+
 /// Returns whether an element has a native class.
 fn has_class(rt: &Runtime, id: Id, class: &str) -> bool {
     let c = rt.program.native_class(class);
@@ -82,10 +107,14 @@ pub(crate) fn interactions(
     mut trees: Query<&mut NekoUITree>,
     mut focus: ResMut<NekoFocus>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
+    navigation: Option<Res<NekoNavigation>>,
 ) {
     let mut focus_target = None;
     for (entity, interaction) in &changed {
         let mut start_drag = false;
+        let in_active_menu = navigation
+            .as_ref()
+            .is_some_and(|nav| elements.get(entity).is_ok_and(|el| el.tree == nav.tree));
         with_runtime(entity, &elements, &mut trees, |rt, id| {
             let Some(native) = rt.elems.get(id).map(|e| e.native) else {
                 return;
@@ -105,7 +134,9 @@ pub(crate) fn interactions(
                     rt.set_native_class(id, native_class::DOWN, true);
                     rt.interact(id, InteractionKind::Down);
                     start_drag = native == NativeKind::Slider;
-                    if native == NativeKind::TextInput {
+                    if native == NativeKind::TextInput
+                        || (in_active_menu && native.is_interactive())
+                    {
                         focus_target = Some(entity);
                     }
                 }
@@ -114,9 +145,10 @@ pub(crate) fn interactions(
                         rt.set_native_class(id, native_class::DOWN, false);
                         rt.interact(id, InteractionKind::Up);
                         rt.interact(id, InteractionKind::Click);
-                        if native == NativeKind::Checkbox {
-                            let v = rt.intrinsic(id).is_some_and(Value::truthy);
-                            rt.set_intrinsic(id, Value::Bool(!v));
+                        match native {
+                            NativeKind::Button => rt.interact(id, InteractionKind::Submit),
+                            NativeKind::Checkbox => toggle_checkbox(rt, id),
+                            _ => {}
                         }
                     }
                     if !was_hover {
@@ -143,20 +175,8 @@ pub(crate) fn interactions(
 
     // Focus changes. Clicking anywhere else removes focus.
     let clicked = mouse.is_some_and(|m| m.just_pressed(MouseButton::Left));
-    if let Some(target) = focus_target {
-        if focus.entity != Some(target) {
-            if let Some(old) = focus.entity.replace(target) {
-                set_focus(old, false, &elements, &mut trees);
-            }
-            set_focus(target, true, &elements, &mut trees);
-        }
-    } else if clicked && let Some(old) = focus.entity.take() {
-        set_focus(old, false, &elements, &mut trees);
-    }
-    if let Some(f) = focus.entity
-        && elements.get(f).is_err()
-    {
-        focus.entity = None;
+    if focus_target.is_some() || clicked {
+        change_focus(&mut focus, focus_target, &elements, &mut trees);
     }
 }
 
@@ -209,58 +229,71 @@ pub(crate) fn text_input(
     mut focus: ResMut<NekoFocus>,
     elements: Query<&NekoElement>,
     mut trees: Query<&mut NekoUITree>,
+    navigation: Option<Res<NekoNavigation>>,
 ) {
     let Some(entity) = focus.entity else {
         keys.clear();
         return;
     };
-    let events: Vec<_> = keys
+    if navigation
+        .as_ref()
+        .is_some_and(|nav| trees.contains(nav.tree))
+    {
+        keys.clear();
+        return;
+    }
+    let mut keys = keys
         .read()
-        .filter(|k| k.state == ButtonState::Pressed)
-        .cloned()
-        .collect();
-    if events.is_empty() {
+        .filter(|key| key.state == ButtonState::Pressed)
+        .peekable();
+    if keys.peek().is_none() {
         return;
     }
     let mut blur = false;
     with_runtime(entity, &elements, &mut trees, |rt, id| {
-        if !rt.is_enabled(id) {
-            return;
-        }
-        let mut text = rt
-            .intrinsic(id)
-            .map(Value::to_display_string)
-            .unwrap_or_default();
-        let max_len = rt
-            .resolve(id, props::MAX_LENGTH)
-            .and_then(Value::as_f64)
-            .map(|n| n as usize);
-        let mut submit = false;
-        for ev in events {
-            match &ev.logical_key {
-                Key::Backspace => {
-                    text.pop();
-                }
-                Key::Enter => submit = true,
-                Key::Escape => blur = true,
-                _ => {
-                    if let Some(t) = &ev.text {
-                        for c in t.chars().filter(|c| !c.is_control()) {
-                            if max_len.is_none_or(|m| text.chars().count() < m) {
-                                text.push(c);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        rt.set_intrinsic(id, Value::from(text));
-        if submit {
-            rt.interact(id, InteractionKind::Submit);
+        if rt.is_enabled(id) && rt.elems[id].native == NativeKind::TextInput {
+            blur = edit_text(rt, id, keys);
         }
     });
     if blur {
-        focus.entity = None;
-        set_focus(entity, false, &elements, &mut trees);
+        change_focus(&mut focus, None, &elements, &mut trees);
     }
+}
+
+/// Applies text input, returning whether the field should blur.
+pub(super) fn edit_text<'a>(
+    rt: &mut Runtime,
+    id: Id,
+    keys: impl IntoIterator<Item = &'a KeyboardInput>,
+) -> bool {
+    let mut text = rt
+        .intrinsic(id)
+        .map(Value::to_display_string)
+        .unwrap_or_default();
+    let max_len = rt
+        .resolve(id, props::MAX_LENGTH)
+        .and_then(Value::as_f64)
+        .map_or(usize::MAX, |n| n as usize);
+    let mut submit = false;
+    let mut blur = false;
+    for key in keys {
+        match &key.logical_key {
+            Key::Enter => submit |= !key.repeat,
+            Key::Escape => blur = true,
+            Key::Backspace => {
+                text.pop();
+            }
+            _ => {
+                if let Some(input) = &key.text {
+                    let remaining = max_len.saturating_sub(text.chars().count());
+                    text.extend(input.chars().filter(|c| !c.is_control()).take(remaining));
+                }
+            }
+        }
+    }
+    rt.set_intrinsic(id, Value::from(text));
+    if submit {
+        rt.interact(id, InteractionKind::Submit);
+    }
+    blur
 }
