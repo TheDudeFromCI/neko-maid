@@ -724,3 +724,163 @@ fn tree_roots_do_not_block_picking() {
         assert!(!pickable.should_block_lower && !pickable.is_hoverable);
     }
 }
+
+fn press_key(app: &mut App, key: Key, text: Option<&str>) {
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified),
+        logical_key: key,
+        state: ButtonState::Pressed,
+        text: text.map(Into::into),
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+}
+
+#[test]
+fn multiline_text_inputs_take_new_lines() {
+    let mut app = app();
+    app.init_resource::<ButtonInput<KeyCode>>();
+    let tree = spawn(
+        &mut app,
+        r#"
+layout text-input {
+  multiline: true;
+  emit $value on submit;
+}
+"#,
+    );
+    let input = app
+        .world_mut()
+        .query_filtered::<Entity, With<Button>>()
+        .single(app.world())
+        .unwrap();
+    *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
+    app.update();
+
+    press_key(&mut app, Key::Character("a".into()), Some("a"));
+    press_key(&mut app, Key::Enter, None);
+    press_key(&mut app, Key::Character("b".into()), Some("b"));
+    assert_eq!(texts(&mut app, tree), vec!["a\nb|"]);
+    assert!(app.world().resource::<Messages<NekoEvent>>().is_empty());
+
+    let mut q = app.world_mut().query::<(&Text, &TextLayout)>();
+    let (_, layout) = q.single(app.world()).unwrap();
+    assert_eq!(layout.linebreak, LineBreak::WordBoundary);
+
+    // Ctrl+Enter submits.
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlLeft);
+    press_key(&mut app, Key::Enter, None);
+    let events: Vec<Value> = app
+        .world_mut()
+        .resource_mut::<Messages<NekoEvent>>()
+        .drain()
+        .map(|e| e.value)
+        .collect();
+    assert_eq!(events, vec![Value::from("a\nb")]);
+    assert_eq!(texts(&mut app, tree), vec!["a\nb|"]);
+}
+
+#[test]
+fn single_line_text_inputs_submit_on_enter() {
+    let mut app = app();
+    let tree = spawn(&mut app, r#"layout text-input { emit $value on submit; }"#);
+    let input = app
+        .world_mut()
+        .query_filtered::<Entity, With<Button>>()
+        .single(app.world())
+        .unwrap();
+    *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
+    app.update();
+    press_key(&mut app, Key::Character("a".into()), Some("a"));
+    press_key(&mut app, Key::Enter, None);
+    assert_eq!(texts(&mut app, tree), vec!["a|"]);
+    assert_eq!(app.world().resource::<Messages<NekoEvent>>().len(), 1);
+    let mut q = app.world_mut().query::<(&Text, &TextLayout)>();
+    let (_, layout) = q.single(app.world()).unwrap();
+    assert_eq!(layout.linebreak, LineBreak::NoWrap);
+}
+
+/// Spawns a scroll pane whose layout is faked, as the headless app has no
+/// layout system. Returns the pane.
+fn scroll_pane(app: &mut App, drag: bool) -> Entity {
+    spawn(
+        app,
+        &format!(
+            "layout div {{ overflow-y: scroll; drag-scroll: {drag}; with div {{ height: 500px; }} }}"
+        ),
+    );
+    let pane = app
+        .world_mut()
+        .query::<(Entity, &Node)>()
+        .iter(app.world())
+        .find(|(_, n)| n.overflow.y == OverflowAxis::Scroll)
+        .map(|(e, _)| e)
+        .unwrap();
+    app.update();
+    let mut computed = app.world_mut().get_mut::<ComputedNode>(pane).unwrap();
+    computed.size = Vec2::new(100.0, 100.0);
+    computed.content_size = Vec2::new(100.0, 500.0);
+    computed.inverse_scale_factor = 1.0;
+    set_cursor(app, pane, Vec2::ZERO);
+    pane
+}
+
+fn set_cursor(app: &mut App, pane: Entity, normalized: Vec2) {
+    *app.world_mut()
+        .get_mut::<bevy::ui::RelativeCursorPosition>(pane)
+        .expect("scroll panes track the cursor") = bevy::ui::RelativeCursorPosition {
+        cursor_over: true,
+        normalized: Some(normalized),
+    };
+}
+
+fn scroll_y(app: &App, pane: Entity) -> f32 {
+    app.world().get::<ScrollPosition>(pane).unwrap().y
+}
+
+#[test]
+fn mouse_wheel_scrolls_panes() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    let mut app = app();
+    let pane = scroll_pane(&mut app, false);
+    let wheel = |app: &mut App, y: f32| {
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Pixel,
+            x: 0.0,
+            y,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    };
+    wheel(&mut app, -150.0);
+    assert_eq!(scroll_y(&app, pane), 150.0);
+    // Stops at the end of the content.
+    wheel(&mut app, -1000.0);
+    assert_eq!(scroll_y(&app, pane), 400.0);
+    wheel(&mut app, 1000.0);
+    assert_eq!(scroll_y(&app, pane), 0.0);
+}
+
+#[test]
+fn drag_scrolling_is_opt_in() {
+    for drag in [false, true] {
+        let mut app = app();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        let pane = scroll_pane(&mut app, drag);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        // Drag up by half the pane, which scrolls down by 50px.
+        set_cursor(&mut app, pane, Vec2::new(0.0, -0.5));
+        app.update();
+        let expected = if drag { 50.0 } else { 0.0 };
+        assert_eq!(scroll_y(&app, pane), expected, "drag-scroll: {drag}");
+    }
+}

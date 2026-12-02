@@ -1,0 +1,161 @@
+// The widgets that come with NekoMaid, scroll panes, multiline text inputs,
+// and a widget that uses itself.
+
+import "neko://progress-bar";
+import "neko://loading-spinner";
+import "neko://tooltip";
+
+var progress = 0;
+var notes = "";
+var log = [];
+var outline = {
+  name: "Inventory",
+  children: [
+    { name: "Weapons", children: [
+      { name: "Sword", children: [] },
+      { name: "Bow", children: [{ name: "Arrows x20", children: [] }] },
+    ] },
+    { name: "Potions", children: [{ name: "Healing", children: [] }] },
+  ],
+};
+
+style p { color: white; font-size: 16px; }
+
+style div +panel {
+  flex-direction: column;
+  row-gap: 10px;
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #2a2a33;
+}
+
+style p +title { font-size: 20px; color: #9cf; }
+
+style button {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-radius: 4px;
+  background-color: #445;
+}
+style button +hover { background-color: #556; }
+
+style text-input {
+  width: 260px;
+  padding: 6px;
+  border-thickness: 2px;
+  border-radius: 4px;
+  border-color: #666;
+  background-color: #1b1b22;
+  font-size: 16px;
+  placeholder-color: #777;
+}
+style text-input +focused { border-color: #49f; }
+
+style div +scroll-pane {
+  width: 260px;
+  height: 180px;
+  flex-direction: column;
+  row-gap: 4px;
+  padding: 6px;
+  overflow-y: scroll;
+  border-radius: 4px;
+  background-color: #1b1b22;
+}
+
+// Uses itself once for every child, which stops at items without children.
+def outline-item {
+  input item = null;
+  input depth = 0;
+
+  layout div {
+    flex-direction: column;
+    with p {
+      margin-left: $depth * 16px;
+      text: (if len($item.children) > 0 then "▸ " else "• ") + $item.name;
+    }
+    with outline-item for local child of $item.children {
+      item: $child;
+      depth: $depth + 1;
+    }
+  }
+}
+
+layout div {
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 40px;
+  column-gap: 24px;
+  background-color: #18181d;
+
+  with div {
+    class panel;
+    with p { class title; text: "Built-in widgets"; }
+
+    with p { text: "Progress: " + round($progress * 100) + "%"; }
+    with progress-bar { value: $progress; }
+    with progress-bar {
+      value: 1 - $progress;
+      color: #c33;
+      width: 260px;
+      height: 22px;
+      with p { font-size: 14px; text: "HP " + round((1 - $progress) * 100); }
+    }
+
+    with div {
+      column-gap: 16px;
+      align-items: center;
+      with loading-spinner;
+      with loading-spinner { size: 24px; thickness: 3px; color: #49f; speed: 2; }
+    }
+
+    with div {
+      column-gap: 8px;
+      with button {
+        emit "reset" on click;
+        with p { text: "Reset"; }
+        with tooltip { text: "Starts the bar over."; }
+      }
+      with button {
+        emit "log" on click;
+        with p { text: "Log"; }
+        with tooltip { text: "Adds a line to the log."; class neko-tooltip-below; }
+      }
+    }
+  }
+
+  with div {
+    class panel;
+    with p { class title; text: "Text area"; }
+    with text-input {
+      multiline: true;
+      height: 120px;
+      placeholder: "Notes... (Ctrl+Enter to save)";
+      emit { notes: $value } on submit;
+    }
+    with p {
+      width: 260px;
+      text: if $notes == "" then "Nothing saved yet." else "Saved: " + $notes;
+    }
+  }
+
+  with div {
+    class panel;
+    with p { class title; text: "Scroll panes"; }
+    with p { text: "Mouse wheel:"; }
+    with div {
+      class scroll-pane;
+      with p for local line of $log { text: $line; }
+    }
+    with p { text: "Wheel or drag:"; }
+    with div {
+      class scroll-pane;
+      drag-scroll: true;
+      with outline-item { item: $outline; }
+      with outline-item { item: $outline; }
+    }
+  }
+}

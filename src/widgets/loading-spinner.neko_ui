@@ -1,0 +1,40 @@
+// A ring that spins forever, for showing that something is loading.
+//
+//   import "neko://loading-spinner";
+//
+//   with loading-spinner;
+//   with loading-spinner { size: 48px; color: #49f; speed: 2; }
+//
+// Style it with `div +neko-loading-spinner`.
+
+animation neko-loading-spin {
+  time: 1s;
+  loop: true;
+  ease: linear;
+  keyframes {
+    0 { rotation: 0; }
+    1 { rotation: 360; }
+  }
+}
+
+def loading-spinner {
+  // The width and height of the ring.
+  input size = 32px;
+  // The thickness of the ring.
+  input thickness = 4px;
+  // The color of the spinning part. The rest of the ring is a faint copy.
+  input color = #ffffff;
+  // Turns per second.
+  input speed = 1;
+
+  layout div {
+    class neko-loading-spinner;
+    width: $size;
+    height: $size;
+    border-radius: 50%;
+    border-thickness: $thickness;
+    border-color: alpha($color, 0.2);
+    border-color-top: $color;
+    on load { play neko-loading-spin at $speed; }
+  }
+}

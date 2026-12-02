@@ -148,6 +148,16 @@ impl Runtime {
     fn inst_cond(&mut self, node: u32, ctx: Ctx, out: &mut Vec<FragItem>) {
         let program = self.program.clone();
         let tpl = &program.nodes[node as usize];
+        if let ElemKind::Widget(w) = tpl.elem.kind
+            && ctx.inst.map_or(0, |i| self.insts[i].depth) >= MAX_WIDGET_DEPTH
+        {
+            let name = &program.widgets[w as usize].name;
+            self.report(format!(
+                "widgets are nested more than {MAX_WIDGET_DEPTH} levels deep; `{name}` was \
+                 not created. A widget that uses itself needs an `if` or `for` that stops it"
+            ));
+            return;
+        }
         match &tpl.condition {
             None => {
                 let e = self.inst_elem(TplRef::Node(node), ctx, Fwd::default());
@@ -428,10 +438,12 @@ impl Runtime {
                     inputs: input_cells,
                 });
 
+                let depth = ctx.inst.map_or(0, |i| self.insts[i].depth) + 1;
                 let inst = self.insts.insert(Inst {
                     usage: r,
                     frame,
                     inst: ctx.inst,
+                    depth,
                 });
                 self.own(Owned::Inst(inst));
 

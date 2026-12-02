@@ -94,6 +94,7 @@ cargo run --example stress
 cargo run --example world_ui
 cargo run --example locale
 cargo run --example themes
+cargo run --example widgets
 ```
 
 ### Features
@@ -105,7 +106,12 @@ cargo run --example themes
 - `if` conditions and `for` loops on elements, conditional classes and
   conditional styles.
 - Native widgets: `div`, `p`, `span`, `img`, `button`, `slider`,
-  `text-input` and `checkbox`.
+  `text-input` (single line or `multiline`) and `checkbox`.
+- Built-in widgets, ready to import: `progress-bar`, `loading-spinner` and
+  `tooltip` (`import "neko://progress-bar";`).
+- Widgets can use themselves, to draw nested data of any depth.
+- Scroll panes, scrolled by mouse wheel and, with `drag-scroll: true`, by
+  dragging.
 - Events in both directions: `emit` sends events to the engine, and `on
   event` reacts to events from the engine or the UI.
 - Keyframe animations started by triggers (`load`, `event`, `changed`,
@@ -144,24 +150,25 @@ cargo run --example themes
 
 #### Secondary Goals
 
-- [ ] Default Themes
+- [ ] Widget-local state, for widgets that remember things on their own
+  (needed by the dropdown, selector, number spinner and tree view below)
 
 #### Widgets
 
 - [x] Checkbox
-- [ ] Selector
 - [x] Slider
 - [x] Text Input
-- [ ] Text Area
-- [ ] Progress Bar
-- [ ] Spinner
-- [ ] Fuzzy Selector
-- [ ] Dropdown Menu
-- [ ] Tooltips
+- [x] Text Area (`multiline: true`)
+- [x] Scroll Pane (mouse wheel, opt-in `drag-scroll`)
+- [x] Progress Bar (built-in)
+- [x] Loading Spinner (built-in)
+- [x] Tooltips (built-in)
+- [ ] Dropdown Menu (built-in)
+- [ ] Selector (built-in)
+- [ ] Number Spinner (built-in)
+- [ ] Tree View (built-in)
 - [ ] 3D Element View
-- [ ] Tree View
-- [ ] File View
-- [ ] Scroll Pane
+- [ ] File Selector (an optional Rust feature, with a matching widget)
 
 ## Installation
 

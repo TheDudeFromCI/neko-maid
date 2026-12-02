@@ -203,9 +203,11 @@ pub(crate) fn slider_drag(
     }
 }
 
-/// Types into the focused text input.
+/// Types into the focused text input. Enter submits, except in multiline
+/// inputs, where it starts a new line and Ctrl+Enter submits.
 pub(crate) fn text_input(
     mut keys: MessageReader<KeyboardInput>,
+    held: Option<Res<ButtonInput<KeyCode>>>,
     mut focus: ResMut<NekoFocus>,
     elements: Query<&NekoElement>,
     mut trees: Query<&mut NekoUITree>,
@@ -235,18 +237,33 @@ pub(crate) fn text_input(
             .resolve(id, props::MAX_LENGTH)
             .and_then(Value::as_f64)
             .map(|n| n as usize);
+        let multiline = rt.resolve(id, props::MULTILINE).is_some_and(Value::truthy);
+        let ctrl = held.as_ref().is_some_and(|k| {
+            k.any_pressed([
+                KeyCode::ControlLeft,
+                KeyCode::ControlRight,
+                KeyCode::SuperLeft,
+                KeyCode::SuperRight,
+            ])
+        });
+        let fits = |text: &str| max_len.is_none_or(|m| text.chars().count() < m);
         let mut submit = false;
         for ev in events {
             match &ev.logical_key {
                 Key::Backspace => {
                     text.pop();
                 }
+                Key::Enter if multiline && !ctrl => {
+                    if fits(&text) {
+                        text.push('\n');
+                    }
+                }
                 Key::Enter => submit = true,
                 Key::Escape => blur = true,
                 _ => {
                     if let Some(t) = &ev.text {
                         for c in t.chars().filter(|c| !c.is_control()) {
-                            if max_len.is_none_or(|m| text.chars().count() < m) {
+                            if fits(&text) {
                                 text.push(c);
                             }
                         }

@@ -200,6 +200,8 @@ pub(crate) struct Inst {
     pub frame: Id,
     /// The instance containing the usage site.
     pub inst: Option<Id>,
+    /// The number of widget instances this one is nested in, plus one.
+    pub depth: u32,
 }
 
 /// A reference to an element template.
@@ -442,6 +444,11 @@ const MAX_EVENT_ROUNDS: usize = 64;
 /// fired per update, guarding against handlers that keep changing the
 /// property they watch.
 pub(crate) const MAX_PROPERTY_TRIGGERS: usize = 4096;
+
+/// The maximum number of widget instances that can be nested in each other.
+/// Guards against widgets that use themselves without a condition that
+/// eventually stops them.
+pub(crate) const MAX_WIDGET_DEPTH: u32 = 64;
 
 /// The live state of a NekoMaid UI tree.
 pub(crate) struct Runtime {

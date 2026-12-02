@@ -133,9 +133,12 @@ known_props! {
     PLACEHOLDER = "placeholder",
     PLACEHOLDER_COLOR = "placeholder-color",
     MAX_LENGTH = "max-length",
+    MULTILINE = "multiline",
     THUMB_COLOR = "thumb-color",
     THUMB_SIZE = "thumb-size",
     THUMB_RADIUS = "thumb-radius",
+    // scrolling
+    DRAG_SCROLL = "drag-scroll",
 }
 
 /// Native widget kinds.
@@ -153,7 +156,7 @@ pub enum NativeKind {
     Button,
     /// A horizontal slider. Exposes `$value`.
     Slider,
-    /// A single line text field. Exposes `$value`.
+    /// A text field, single line unless `multiline` is set. Exposes `$value`.
     TextInput,
     /// A toggle. Exposes `$value`.
     Checkbox,

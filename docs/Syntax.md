@@ -25,8 +25,10 @@ one wins.
 - [Animations](#animations)
 - [Targets](#targets)
 - [Imports](#imports)
+- [Built-in widgets](#built-in-widgets)
 - [Compile-time args](#compile-time-args)
 - [Properties](#properties)
+- [Scrolling](#scrolling)
 - [Functions](#functions)
 - [Using NekoMaid from Rust](#using-nekomaid-from-rust)
 
@@ -413,6 +415,24 @@ and forwarded fields can set that widget's inputs.
 Inside of a widget, only globals, the widget's inputs and its locals are
 visible. Variables from where the widget is used are not.
 
+A widget can use itself, for example to draw nested data of any depth. Put
+the inner use behind a `for` or `if` that eventually stops it:
+
+```nekomaid
+def outline-item {
+  input item = null;
+
+  layout div {
+    with p { text: $item.name; }
+    // Stops at items without children.
+    with outline-item for local child of $item.children { item: $child; }
+  }
+}
+```
+
+Widgets nested more than 64 levels deep are not created, and a warning is
+logged, so a widget that uses itself without stopping does not hang the game.
+
 ### Outputs
 
 A widget can define named outputs where the children given to it are placed.
@@ -501,13 +521,18 @@ removed at the end of the list.
 | `img`        | An image.                                                                               |
 | `button`     | A clickable container.                                                                  |
 | `slider`     | A horizontal slider. `$value` is a number between `min` and `max`.                      |
-| `text-input` | A single line text field. `$value` is the text.                                         |
+| `text-input` | A text field. `$value` is the text. Single line unless `multiline` is true.            |
 | `checkbox`   | A toggle. `$value` is a boolean.                                                        |
 
 `slider`, `text-input` and `checkbox` expose their current state as the
 `$value` variable inside their body and children. Setting the `value`
 property changes it from the outside (for example, from a global variable),
 and the user can change it through interaction.
+
+A `text-input` with `multiline: true` is a text area: Enter starts a new
+line, text wraps at the input's width (set `line-break` to change how), and
+Ctrl+Enter (Cmd+Enter on macOS) submits. In a single line input, Enter
+submits.
 
 ```nekomaid
 layout slider {
@@ -552,7 +577,7 @@ layout slider {
 | `hover`     | The pointer entered the element.                        |
 | `leave`     | The pointer left the element.                           |
 | `changed`   | The user changed the element's `$value`.                |
-| `submit`    | Enter was pressed in a text input.                      |
+| `submit`    | Enter was pressed in a text input. Ctrl+Enter in a multiline one. |
 | `focus`     | The element gained keyboard focus.                      |
 | `blur`      | The element lost keyboard focus.                        |
 
@@ -843,6 +868,37 @@ another file, as if they were written where the `import` is. Layouts of the
 imported file are not drawn. When an imported file changes, files importing
 it are reloaded.
 
+## Built-in widgets
+
+NekoMaid comes with ready-made widgets, written in NekoMaid itself. Import
+them with the `neko://` prefix:
+
+```nekomaid
+import "neko://progress-bar";
+import "neko://loading-spinner";
+import "neko://tooltip";
+
+layout div {
+  with progress-bar { value: $loaded; }   // 0 to 1, slides to new values
+  with loading-spinner { size: 48px; color: #49f; }
+  with button {
+    with p { text: "Save"; }
+    with tooltip { text: "Saves the game."; }
+  }
+}
+```
+
+| Import                    | Widget            | Inputs                                         |
+| ------------------------- | ----------------- | ---------------------------------------------- |
+| `neko://progress-bar`     | `progress-bar`    | `value` (0 to 1), `color`. Children are drawn centered on top of the bar. |
+| `neko://loading-spinner`  | `loading-spinner` | `size`, `thickness`, `color`, `speed` (turns per second). |
+| `neko://tooltip`          | `tooltip`         | `text`. Shown while the pointer is over its parent, which must be a `button`, `slider`, `text-input` or `checkbox`. Add the `neko-tooltip-below` class to show it below the parent. Children are drawn below the text. |
+
+Their styles use classes that start with `neko-`, such as
+`div +neko-progress-fill`. Styles written after the import win, so they can
+be restyled freely. See `src/widgets` for their source, and the `widgets`
+example.
+
 ## Compile-time args
 
 Compile-time args are settings that change how a file is compiled, such as
@@ -954,7 +1010,9 @@ stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 
 **Interactive widgets:** `disabled`, `value`, `min`, `max`, `step`
 (sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
-`placeholder`, `placeholder-color`, `max-length` (text inputs).
+`placeholder`, `placeholder-color`, `max-length`, `multiline` (text inputs).
+
+**Scrolling:** `drag-scroll` (see [Scrolling](#scrolling)).
 
 ### Metadata properties
 
@@ -988,6 +1046,28 @@ layout p {
 Metadata properties can be read in keyframes (`current.meta-hp`,
 `target.meta-hp`) and through the `local` of `property-changed` and
 `target-changed`, but not in other expressions.
+
+## Scrolling
+
+An element with `overflow`, `overflow-x` or `overflow-y` set to `scroll`
+clips its children and scrolls them with the mouse wheel. Hold Shift to
+scroll sideways; an element that only scrolls sideways also scrolls sideways
+with a plain wheel. The innermost element under the pointer scrolls first,
+and once it reaches its end, the wheel scrolls the one around it.
+
+Add `drag-scroll: true` to also scroll by pressing and dragging, as on a
+touch screen. Dragging a slider inside of it moves the slider instead.
+
+```nekomaid
+layout div {
+  height: 300px;
+  flex-direction: column;
+  overflow-y: scroll;
+  drag-scroll: true;
+
+  with p for local line of $log { text: $line; }
+}
+```
 
 ## Functions
 

@@ -1271,3 +1271,55 @@ layout div {
     // Unnamed elements start over.
     assert_eq!(r.intrinsic(plain), Some(&Value::Number(0.5)));
 }
+
+#[test]
+fn recursive_widgets() {
+    let mut r = rt(r#"
+        var tree = {
+            name: "root",
+            children: [
+                { name: "a", children: [{ name: "a1", children: [] }] },
+                { name: "b", children: [] },
+            ],
+        };
+        def node {
+            input item = null;
+            layout div {
+                with p { text: $item.name; }
+                with node for local c of $item.children { item: $c; }
+            }
+        }
+        layout node { item: $tree; }
+    "#);
+    assert_eq!(texts(&r), ["root", "a", "a1", "b"]);
+
+    let leaf = Value::dict([
+        ("name", Value::from("y")),
+        ("children", Value::from(Vec::<Value>::new())),
+    ]);
+    let root = Value::dict([
+        ("name", Value::from("x")),
+        ("children", Value::from(vec![leaf])),
+    ]);
+    set(&mut r, "tree", root);
+    r.settle();
+    assert_eq!(texts(&r), ["x", "y"]);
+}
+
+#[test]
+fn endless_widget_recursion_stops() {
+    let r = rt(r#"
+        def node { layout div { with node; } }
+        layout node;
+    "#);
+    assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
+    assert!(r.reported.iter().any(|m| m.contains("nested more than")));
+
+    // A condition that is always true does not stop it either.
+    let r = rt(r#"
+        var on = true;
+        def node { layout div { with node if $on; } }
+        layout node;
+    "#);
+    assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
+}

@@ -160,6 +160,7 @@ enum Group {
     ImageMode,
     Value,
     Thumb,
+    TextWrap,
 }
 
 /// Returns the group of a property.
@@ -210,6 +211,7 @@ fn group(prop: PropId) -> Group {
         | p::STRETCH_VALUE => Group::ImageMode,
         p::VALUE | p::MIN | p::MAX | p::PLACEHOLDER => Group::Value,
         p::THUMB_COLOR | p::THUMB_SIZE | p::THUMB_RADIUS => Group::Thumb,
+        p::LINE_BREAK | p::MULTILINE => Group::TextWrap,
         other => Group::Single(other),
     }
 }
@@ -311,6 +313,15 @@ fn fade(c: Color, opacity: f32) -> Color {
     }
 }
 
+/// The components of the text entity of a text input.
+pub(crate) type InputTextParts<'a> = (
+    &'a mut Text,
+    &'a mut TextFont,
+    &'a mut TextColor,
+    &'a mut TextLayout,
+    &'a mut Node,
+);
+
 /// Applies the dirty properties of an element to its components.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply(
@@ -319,7 +330,7 @@ pub(crate) fn apply(
     dirty: &[PropId],
     c: &mut ElemComponentsItem,
     asset_server: &AssetServer,
-    input_text: Option<(&mut Text, &mut TextFont, &mut TextColor)>,
+    input_text: Option<InputTextParts>,
     thumb: Option<(&mut Node, &mut BackgroundColor, &mut BorderRadius)>,
 ) {
     let props = Props { rt, elem };
@@ -422,7 +433,7 @@ pub(crate) fn apply(
                 if let Some(img) = &mut c.image {
                     img.color = fade(props.color(p::TINT).unwrap_or(Color::WHITE), opacity);
                 }
-                if let Some((_, _, tc)) = &mut input_text {
+                if let Some((_, _, tc, _, _)) = &mut input_text {
                     tc.0 = text_color;
                 }
                 // The opacity also applies to the border.
@@ -441,7 +452,9 @@ pub(crate) fn apply(
                         &props,
                         rt,
                         elem,
-                        input_text.as_mut().map(|(t, _, c)| (&mut **t, &mut **c)),
+                        input_text
+                            .as_mut()
+                            .map(|(t, _, c, _, _)| (&mut **t, &mut **c)),
                     );
                 }
             }
@@ -477,7 +490,9 @@ pub(crate) fn apply(
                         &props,
                         rt,
                         elem,
-                        input_text.as_mut().map(|(t, _, c)| (&mut **t, &mut **c)),
+                        input_text
+                            .as_mut()
+                            .map(|(t, _, c, _, _)| (&mut **t, &mut **c)),
                     );
                 }
                 _ => {}
@@ -497,13 +512,40 @@ pub(crate) fn apply(
                     );
                 }
             }
+            Group::TextWrap => {
+                // Unset means word wrapping, which is `LineBreak`'s default.
+                let line_break = || {
+                    parse_enum(
+                        props.str(p::LINE_BREAK),
+                        "line-break",
+                        &[
+                            ("word", LineBreak::WordBoundary),
+                            ("char", LineBreak::AnyCharacter),
+                            ("word-or-char", LineBreak::WordOrCharacter),
+                            ("nowrap", LineBreak::NoWrap),
+                        ],
+                    )
+                };
+                if let Some(l) = &mut c.text_layout {
+                    l.linebreak = line_break();
+                }
+                if let Some((_, _, _, layout, node)) = &mut input_text {
+                    if props.bool(p::MULTILINE).unwrap_or(false) {
+                        layout.linebreak = line_break();
+                        node.max_width = Val::Percent(100.0);
+                    } else {
+                        layout.linebreak = LineBreak::NoWrap;
+                        node.max_width = Val::Auto;
+                    }
+                }
+            }
             Group::Single(prop) => {
                 apply_single(
                     &props,
                     prop,
                     c,
                     asset_server,
-                    input_text.as_mut().map(|(_, f, _)| &mut **f),
+                    input_text.as_mut().map(|(_, f, _, _, _)| &mut **f),
                     native,
                 );
             }
@@ -887,20 +929,6 @@ fn apply_single(
                         ("center", Justify::Center),
                         ("justified", Justify::Justified),
                         ("justify", Justify::Justified),
-                    ],
-                )
-            }
-        }
-        p::LINE_BREAK => {
-            if let Some(l) = &mut c.text_layout {
-                l.linebreak = parse_enum(
-                    props.str(prop),
-                    "line-break",
-                    &[
-                        ("word", LineBreak::WordBoundary),
-                        ("char", LineBreak::AnyCharacter),
-                        ("word-or-char", LineBreak::WordOrCharacter),
-                        ("nowrap", LineBreak::NoWrap),
                     ],
                 )
             }

@@ -142,3 +142,50 @@ fn themes_example_switches_themes() {
     assert_ne!(parchment.1, glass.1);
     assert_eq!(arcade, arcade_again);
 }
+
+#[test]
+fn builtin_tooltips_show_on_hover() {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), NekoMaidPlugin));
+    app.init_asset::<Font>();
+    let server = app.world().resource::<AssetServer>().clone();
+    let tree = app
+        .world_mut()
+        .spawn(NekoUITree::new(server.load("widgets.neko_ui")))
+        .id();
+    let start = Instant::now();
+    while !app.world().get::<NekoUITree>(tree).unwrap().is_loaded() {
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out");
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.update();
+
+    let tip_text = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, t)| t.0 == "Starts the bar over.")
+        .map(|(e, _)| e)
+        .expect("tooltip text");
+    let tip = app.world().get::<ChildOf>(tip_text).unwrap().parent();
+    let button = app.world().get::<ChildOf>(tip).unwrap().parent();
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Hidden)
+    );
+
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Hovered;
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Visible)
+    );
+
+    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::None;
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Hidden)
+    );
+}

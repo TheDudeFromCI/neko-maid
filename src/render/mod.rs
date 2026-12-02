@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 pub(crate) mod apply;
 pub(crate) mod input;
+pub(crate) mod scroll;
 
 use apply::{ElemComponents, InputText, SliderThumb, apply, spawn_native};
 use input::{NekoFocus, set_focus_state};
@@ -129,7 +130,12 @@ pub(crate) fn build_trees(
 }
 
 /// Spawns a realized element once and records its Bevy entities.
-fn spawn_element(commands: &mut Commands, tree: Entity, rt: &mut Runtime, id: Id) -> Option<Entity> {
+fn spawn_element(
+    commands: &mut Commands,
+    tree: Entity,
+    rt: &mut Runtime,
+    id: Id,
+) -> Option<Entity> {
     let e = rt.elems.get_mut(id)?;
     if e.entity.is_none() {
         let (entity, internal) = spawn_native(commands, e.native, NekoElement { tree, id });
@@ -203,12 +209,18 @@ pub(crate) fn apply_props(
     mut trees: Query<&mut NekoUITree>,
     mut elems: Query<ElemComponents, With<NekoElement>>,
     mut input_texts: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (With<InputText>, Without<NekoElement>),
+        (
+            &mut Text,
+            &mut TextFont,
+            &mut TextColor,
+            &mut TextLayout,
+            &mut Node,
+        ),
+        (With<InputText>, Without<NekoElement>, Without<SliderThumb>),
     >,
     mut thumbs: Query<
         (&mut Node, &mut BackgroundColor, &mut BorderRadius),
-        (With<SliderThumb>, Without<NekoElement>),
+        (With<SliderThumb>, Without<NekoElement>, Without<InputText>),
     >,
 ) {
     for mut tree in &mut trees {
@@ -240,7 +252,7 @@ pub(crate) fn apply_props(
                 &asset_server,
                 input_text
                     .as_mut()
-                    .map(|(t, f, c)| (&mut **t, &mut **f, &mut **c)),
+                    .map(|(t, f, c, l, n)| (&mut **t, &mut **f, &mut **c, &mut **l, &mut **n)),
                 thumb
                     .as_mut()
                     .map(|(n, b, r)| (&mut **n, &mut **b, &mut **r)),
