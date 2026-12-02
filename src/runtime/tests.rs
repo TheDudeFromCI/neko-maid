@@ -1571,3 +1571,42 @@ layout menu { with p { text: "Item"; } }
     r.update(0.0);
     assert_eq!(texts(&r), ["Menu"]);
 }
+
+#[test]
+fn endless_mutual_widget_recursion_stops() {
+    let r = rt(r#"
+        def a { layout div { with b; } }
+        def b { layout div { with a; } }
+        layout a;
+    "#);
+    assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
+    assert!(
+        r.reported
+            .iter()
+            .any(|m| m.contains("nested more than") && m.contains("`a`")),
+        "{:?}",
+        r.reported
+    );
+
+    // Data-driven mutual recursion still works, and stops with the data.
+    let r = rt(r#"
+        var tree = { name: "1", kids: [{ name: "2", kids: [{ name: "3", kids: [] }] }] };
+        def a {
+            input item = null;
+            layout div {
+                with p { text: "a" + $item.name; }
+                with b for local k of $item.kids { item: $k; }
+            }
+        }
+        def b {
+            input item = null;
+            layout div {
+                with p { text: "b" + $item.name; }
+                with a for local k of $item.kids { item: $k; }
+            }
+        }
+        layout a { item: $tree; }
+    "#);
+    assert_eq!(texts(&r), ["a1", "b2", "a3"]);
+    assert!(r.reported.is_empty());
+}

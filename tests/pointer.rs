@@ -349,6 +349,11 @@ layout div {
 
 /// Loads `assets/widgets.neko_ui`, which uses every built-in widget.
 fn widgets_app() -> App {
+    example_app("widgets.neko_ui")
+}
+
+/// Loads an example's UI file and waits for it to build.
+fn example_app(file: &str) -> App {
     let mut app = app_sized(1600, 900);
     let server = app.world().resource::<AssetServer>().clone();
     // Without rendering, the camera does not know the window's size, so
@@ -364,7 +369,7 @@ fn widgets_app() -> App {
     let tree = app
         .world_mut()
         .spawn((
-            NekoUITree::new(server.load("widgets.neko_ui")),
+            NekoUITree::new(server.load(file.to_string())),
             ChildOf(screen),
         ))
         .id();
@@ -729,4 +734,31 @@ fn builtin_scroll_pane_scrolls_with_scrollbars() {
     let after = boxes_with(&mut app, thumb)[0].0;
     assert_eq!(after.x, before.x);
     assert!(after.y > before.y, "{before} -> {after}");
+}
+
+#[test]
+fn locale_example_switches_language_with_the_dropdown() {
+    let mut app = example_app("locale.neko_ui");
+    assert!(has_text(&mut app, "Adventurer's Journal"));
+    // The menu shows the current language, and opens on click.
+    let ev = click_text(&mut app, "English");
+    assert!(ev.is_empty());
+    let ev = click_text(&mut app, "Deutsch");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+
+    // What the example's Rust code does with the event.
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("lang", "Deutsch");
+    step(&mut app);
+    assert!(has_text(&mut app, "Tagebuch des Abenteurers"));
+    // Closed, showing the new language.
+    assert!(has_text(&mut app, "Deutsch"));
+    assert!(!has_text(&mut app, "English"));
 }

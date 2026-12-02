@@ -5,17 +5,18 @@
 // text is looked up and filled in here, so changing the language translates
 // everything, including events that were logged earlier.
 //
-// The UI asks the game to change a variable with `{ set: name, value: x }`,
-// and to log an event with `{ log: { key: ..., ... } }`.
+// The UI asks the game to change a variable with `{ name: name, value: x }`,
+// the same events the built-in widgets send, and to log an event with
+// `{ log: { key: ..., ... } }`.
 
 import "locale_strings";
+import "neko://dropdown";
 
 var lang = "English";
 var username = "";
 var count = 3;
 var formal = false;
 var log = [];
-var lang-open = false;
 
 // The text of the current language.
 local t = $strings[$lang];
@@ -99,52 +100,20 @@ style checkbox {
 }
 style checkbox +checked { background-color: #8f7fe0; border-color: #8f7fe0; }
 
-// A drop down menu. Picking an option sets the global named by `variable`,
-// and closes the menu by setting the global named by `open-variable`.
-def dropdown {
-  input options = [];
-  input selected = "";
-  input open = false;
-  input variable = "";
-  input open-variable = "";
-
-  layout div {
-    width: 260px;
-
-    with button {
-      width: 100%;
-      justify-content: space-between;
-      align-items: center;
-      on click { emit { set: $open-variable, value: not $open }; }
-
-      with p { text: $selected; }
-      with p { text: if $open then "▲" else "▼"; font-size: 14px; color: #a89fc8; }
-    }
-
-    with div if $open {
-      position-type: absolute;
-      top: 100%;
-      width: 100%;
-      margin-top: 4px;
-      flex-direction: column;
-      padding: 4px;
-      row-gap: 2px;
-      z-index: 10;
-      background-color: #15131f;
-      border-thickness: 2px;
-      border-color: #3d3660;
-      border-radius: 6px;
-
-      with button for local option of $options {
-        background-color: if $option == $selected then #524886 else null;
-        on click { emit { set: $variable, value: $option }; }
-        on click { emit { set: $open-variable, value: false }; }
-
-        with p { text: $option; }
-      }
-    }
-  }
+// The built-in dropdown, in this panel's colors. These come after
+// `style button`, so they win over it.
+style div +neko-dropdown { width: 260px; }
+style button +neko-dropdown-button { background-color: #3d3660; }
+style button +neko-dropdown-button +hover { background-color: #524886; }
+style div +neko-dropdown-list {
+  background-color: #15131f;
+  border-thickness: 2px;
+  border-color: #3d3660;
+  border-radius: 6px;
 }
+style button +neko-dropdown-option { background-color: #15131f; }
+style button +neko-dropdown-option +hover { background-color: #2c2747; }
+style button +neko-dropdown-option +neko-selected { background-color: #524886; }
 
 // One line of the log: picks the right variant of a message and fills in its
 // placeholders.
@@ -181,15 +150,11 @@ layout div {
 
   with div {
     class row;
-    // Draw the open menu over the rows below.
-    z-index: 1;
     with p { class label; text: $t.language; }
     with dropdown {
+      name: "lang";
       options: keys($strings);
-      selected: $lang;
-      open: $lang-open;
-      variable: "lang";
-      open-variable: "lang-open";
+      value: $lang;
     }
   }
 
@@ -200,7 +165,7 @@ layout div {
       value: $username;
       placeholder: $t.name-placeholder;
       max-length: 20;
-      on changed { emit { set: "username", value: $value }; }
+      on changed { emit { name: "username", value: $value }; }
     }
   }
 
@@ -212,7 +177,7 @@ layout div {
       max: 20;
       step: 1;
       value: $count;
-      on changed { emit { set: "count", value: $value }; }
+      on changed { emit { name: "count", value: $value }; }
     }
     with p { text: $count; }
   }
@@ -223,7 +188,7 @@ layout div {
     with checkbox {
       value: $formal;
       class checked if $value;
-      on changed { emit { set: "formal", value: $value }; }
+      on changed { emit { name: "formal", value: $value }; }
     }
   }
 
@@ -251,7 +216,7 @@ layout div {
       with p { text: $t.actions.mail; }
     }
     with button {
-      on click { emit { set: "log", value: [] }; }
+      on click { emit { name: "log", value: [] }; }
       with p { text: $t.actions.clear; }
     }
   }

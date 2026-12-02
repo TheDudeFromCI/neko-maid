@@ -23,7 +23,8 @@ fn setup(asset_server: Res<AssetServer>, mut commands: Commands) {
 }
 
 /// The UI sends two kinds of requests:
-/// - `{ set: name, value: x }` sets a variable, such as the language.
+/// - `{ name: name, value: x }` sets a variable, such as the language. The
+///   built-in dropdown sends these too.
 /// - `{ log: entry }` adds an event to the log. Entries hold message keys and
 ///   values, not text, so they are translated when they are shown.
 fn on_ui_event(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoUITree>) {
@@ -31,7 +32,7 @@ fn on_ui_event(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoU
         let Ok(mut tree) = trees.get_mut(event.tree) else {
             continue;
         };
-        if let Some(name) = event.value.get("set").and_then(Value::as_str) {
+        if let Some(name) = event.value.get("name").and_then(Value::as_str) {
             let value = event.value.get("value").cloned().unwrap_or_default();
             tree.set_var(name, value);
         } else if let Some(entry) = event.value.get("log") {
