@@ -1,8 +1,13 @@
 //! Headless tests that run NekoMaid inside a Bevy app.
 
-use bevy::asset::AssetPlugin;
+use bevy::asset::{AssetEvent, AssetPlugin};
 use bevy::ecs::message::Messages;
+use bevy::input::{
+    ButtonState,
+    keyboard::{Key, KeyboardInput},
+};
 use bevy::prelude::*;
+use neko_maid::NekoFocus;
 use neko_maid::prelude::*;
 
 fn app() -> App {
@@ -233,6 +238,69 @@ fn hot_reload_keeps_variables() {
     assert_eq!(texts(&mut app, tree), vec!["<engine>"]);
     let mut q = app.world_mut().query::<&Text>();
     assert_eq!(q.iter(app.world()).count(), 1);
+}
+
+#[test]
+fn hot_reload_keeps_focus_for_a_named_text_input() {
+    let mut app = app();
+    let source = r#"
+var open = false;
+layout div {
+  with text-input if $open {
+    id callsign;
+    value: "A";
+    emit "focused" on focus;
+  }
+}
+"#;
+    let tree = spawn(&mut app, source);
+    set_var(&mut app, tree, "open", true);
+    let input = app
+        .world_mut()
+        .query_filtered::<Entity, With<Button>>()
+        .single(app.world())
+        .unwrap();
+    *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
+    app.update();
+    assert_eq!(app.world().resource::<NekoFocus>().entity, Some(input));
+    assert_eq!(app.world().resource::<Messages<NekoEvent>>().len(), 1);
+    app.world_mut()
+        .resource_mut::<Messages<NekoEvent>>()
+        .clear();
+
+    let asset_id = app.world().get::<NekoUITree>(tree).unwrap().asset().id();
+    let new_source = source.replace("id callsign;", "id callsign; width: 120px;");
+    app.world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .insert(asset_id, NekoMaidUI::from_source(&new_source).unwrap())
+        .unwrap();
+    // Deliver the reload and a key press in the same update.
+    app.world_mut()
+        .write_message(AssetEvent::Modified { id: asset_id });
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::KeyB,
+        logical_key: Key::Character("B".into()),
+        state: ButtonState::Pressed,
+        text: Some("B".into()),
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+    let replacement = app.world().resource::<NekoFocus>().entity.unwrap();
+    assert_ne!(replacement, input);
+    assert!(app.world().get::<NekoElement>(input).is_none());
+    assert_eq!(texts(&mut app, tree), vec!["AB|"]);
+    assert!(app.world().resource::<Messages<NekoEvent>>().is_empty());
+
+    let disabled = source.replace("id callsign;", "id callsign; disabled: true;");
+    app.world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .insert(asset_id, NekoMaidUI::from_source(&disabled).unwrap())
+        .unwrap();
+    app.update();
+    app.update();
+    assert_eq!(app.world().resource::<NekoFocus>().entity, None);
+    assert_eq!(texts(&mut app, tree), vec!["AB"]);
 }
 
 #[test]

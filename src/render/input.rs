@@ -8,6 +8,7 @@ use bevy::ui::RelativeCursorPosition;
 use super::apply::NekoInteractive;
 use crate::compile::props::{self, InteractionKind, NativeKind, native_class};
 use crate::runtime::Runtime;
+use crate::runtime::arena::Id;
 use crate::tree::{NekoElement, NekoUITree};
 use crate::value::Value;
 
@@ -23,7 +24,7 @@ fn with_runtime(
     entity: Entity,
     elements: &Query<&NekoElement>,
     trees: &mut Query<&mut NekoUITree>,
-    f: impl FnOnce(&mut Runtime, crate::runtime::arena::Id),
+    f: impl FnOnce(&mut Runtime, Id),
 ) {
     let Ok(el) = elements.get(entity) else {
         return;
@@ -36,7 +37,14 @@ fn with_runtime(
     }
 }
 
-/// Sets or clears the focus of an element.
+/// Updates the rendered focus state. Rebuilds use this without emitting a
+/// focus event because the same logical element still has focus.
+pub(super) fn set_focus_state(rt: &mut Runtime, id: Id, on: bool) {
+    rt.set_native_class(id, native_class::FOCUSED, on);
+    rt.mark_prop_dirty(id, props::VALUE);
+}
+
+/// Sets or clears the focus of an element and emits its interaction.
 fn set_focus(
     entity: Entity,
     on: bool,
@@ -44,8 +52,7 @@ fn set_focus(
     trees: &mut Query<&mut NekoUITree>,
 ) {
     with_runtime(entity, elements, trees, |rt, id| {
-        rt.set_native_class(id, native_class::FOCUSED, on);
-        rt.mark_prop_dirty(id, props::VALUE);
+        set_focus_state(rt, id, on);
         rt.interact(
             id,
             if on {
@@ -58,7 +65,7 @@ fn set_focus(
 }
 
 /// Returns whether an element has a native class.
-fn has_class(rt: &Runtime, id: crate::runtime::arena::Id, class: &str) -> bool {
+fn has_class(rt: &Runtime, id: Id, class: &str) -> bool {
     let c = rt.program.native_class(class);
     rt.elems
         .get(id)
