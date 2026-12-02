@@ -206,6 +206,9 @@ pub(crate) enum TriggerKind {
     TargetChanged(PropId),
     /// `on click`, `on hover`, ...: the user interacted with the element.
     Interaction(InteractionKind),
+    /// `on down-outside`: the pointer was pressed outside of the element and
+    /// its descendants.
+    DownOutside,
 }
 
 /// A compiled `on` block.
@@ -1575,6 +1578,10 @@ impl Compiler {
             "class-removed" => TriggerKind::ClassRemoved(class_arg(self)?),
             "changed" | "change" if t.arg.is_some() => TriggerKind::Changed(expr_arg(self)?),
             "push" => TriggerKind::Push(expr_arg(self)?),
+            "down-outside" | "press-outside" => {
+                no_arg()?;
+                TriggerKind::DownOutside
+            }
             name if InteractionKind::from_name(name).is_some() => {
                 no_arg()?;
                 TriggerKind::Interaction(InteractionKind::from_name(name).unwrap())
@@ -1628,7 +1635,7 @@ impl Compiler {
                 return Err(NekoError::new(
                     t.kind.span,
                     format!(
-                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, animation-stop, property-changed, target-changed, or an interaction: down, up, click, hover, leave, submit, focus, blur"
+                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, animation-stop, property-changed, target-changed, down-outside, or an interaction: down, up, click, hover, leave, submit, focus, blur"
                     ),
                 ));
             }

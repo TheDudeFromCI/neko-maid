@@ -1,0 +1,544 @@
+//! Runs Bevy's real UI layout and pointer handling headlessly, to test how
+//! the pointer reaches nested and overlapping elements.
+
+use bevy::ecs::message::Messages;
+use bevy::input::ButtonState;
+use bevy::input::mouse::MouseButtonInput;
+use bevy::math::DVec2;
+use bevy::prelude::*;
+use bevy::window::{PrimaryWindow, WindowResolution};
+use neko_maid::prelude::*;
+
+fn app() -> App {
+    app_sized(800, 600)
+}
+
+fn app_sized(width: u32, height: u32) -> App {
+    let mut app = App::new();
+    app.add_plugins((
+        MinimalPlugins,
+        bevy::input::InputPlugin,
+        bevy::window::WindowPlugin {
+            primary_window: Some(Window {
+                resolution: WindowResolution::new(width, height).with_scale_factor_override(1.0),
+                ..default()
+            }),
+            exit_condition: bevy::window::ExitCondition::DontExit,
+            close_when_requested: false,
+            ..default()
+        },
+        AssetPlugin::default(),
+        bevy::camera::CameraPlugin,
+        bevy::picking::DefaultPickingPlugins,
+        bevy::text::TextPlugin,
+        bevy::ui::UiPlugin,
+        NekoMaidPlugin,
+    ));
+    // Normally added by the render plugins.
+    app.init_asset::<Image>();
+    app.init_asset::<Mesh>();
+    app.init_asset::<TextureAtlasLayout>();
+    app.init_asset::<bevy::shader::Shader>();
+    app.world_mut().spawn(Camera2d);
+    app
+}
+
+/// Spawns a UI and lays it out.
+fn spawn(app: &mut App, src: &str) {
+    let asset = NekoMaidUI::from_source(src).expect("compile");
+    let handle = app
+        .world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .add(asset);
+    app.world_mut().spawn(NekoUITree::new(handle));
+    for _ in 0..3 {
+        app.update();
+    }
+}
+
+fn window(app: &mut App) -> Entity {
+    app.world_mut()
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(app.world())
+        .unwrap()
+}
+
+/// Moves the pointer, and returns the events sent meanwhile.
+fn move_to(app: &mut App, x: f64, y: f64) -> Vec<String> {
+    let w = window(app);
+    app.world_mut()
+        .get_mut::<Window>(w)
+        .unwrap()
+        .set_physical_cursor_position(Some(DVec2::new(x, y)));
+    step(app)
+}
+
+/// Presses or releases the left mouse button, and returns the events sent
+/// meanwhile.
+fn mouse(app: &mut App, state: ButtonState) -> Vec<String> {
+    let window = window(app);
+    app.world_mut().write_message(MouseButtonInput {
+        button: MouseButton::Left,
+        state,
+        window,
+    });
+    step(app)
+}
+
+fn click(app: &mut App) -> Vec<String> {
+    let mut ev = mouse(app, ButtonState::Pressed);
+    ev.extend(mouse(app, ButtonState::Released));
+    ev
+}
+
+/// Runs two updates: the pointer is seen by Bevy in the first, and the
+/// classes it changes are drawn in the second.
+fn step(app: &mut App) -> Vec<String> {
+    let mut ev = Vec::new();
+    for _ in 0..2 {
+        app.update();
+        ev.extend(
+            app.world_mut()
+                .resource_mut::<Messages<NekoEvent>>()
+                .drain()
+                .map(|e| e.value.to_display_string()),
+        );
+    }
+    ev
+}
+
+fn sorted(mut v: Vec<String>) -> Vec<String> {
+    v.sort();
+    v
+}
+
+/// The background color of the node with the given width, in pixels.
+fn background(app: &mut App, width: f32) -> Color {
+    app.world_mut()
+        .query::<(&Node, &BackgroundColor)>()
+        .iter(app.world())
+        .find(|(n, _)| n.width == Val::Px(width))
+        .map(|(_, b)| b.0)
+        .unwrap()
+}
+
+const RED: Color = Color::srgb(1.0, 0.0, 0.0);
+
+const NESTED: &str = r#"
+style div +hover { background-color: red; }
+layout div {
+  position: absolute;
+  left: 0px;
+  top: 0px;
+  width: 200px;
+  height: 200px;
+  on hover { emit "div hover"; }
+  on leave { emit "div leave"; }
+  on click { emit "div click"; }
+
+  with button {
+    width: 100px;
+    height: 100px;
+    on hover { emit "button hover"; }
+    on leave { emit "button leave"; }
+    on click { emit "button click"; }
+  }
+}
+"#;
+
+#[test]
+fn a_hoverable_div_does_not_block_its_button() {
+    let mut app = app();
+    spawn(&mut app, NESTED);
+
+    // Over the button, which is inside of the div: both are hovered.
+    let ev = move_to(&mut app, 50.0, 50.0);
+    assert_eq!(sorted(ev), ["button hover", "div hover"]);
+    assert_eq!(background(&mut app, 200.0), RED);
+
+    // Clicking the button also clicks the div around it.
+    let ev = click(&mut app);
+    assert_eq!(sorted(ev), ["button click", "div click"]);
+
+    // Off the button, still on the div.
+    let ev = move_to(&mut app, 150.0, 150.0);
+    assert_eq!(ev, ["button leave"]);
+    assert_eq!(background(&mut app, 200.0), RED);
+    assert_eq!(click(&mut app), ["div click"]);
+
+    // Off both.
+    let ev = move_to(&mut app, 400.0, 400.0);
+    assert_eq!(ev, ["div leave"]);
+    assert_ne!(background(&mut app, 200.0), RED);
+}
+
+#[test]
+fn elements_drawn_on_top_hide_the_ones_below() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  on hover { emit "below hover"; }
+  on click { emit "below click"; }
+}
+// A sibling drawn over the first one.
+layout div {
+  position: absolute;
+  width: 100px;
+  height: 100px;
+  on hover { emit "above hover"; }
+  on click { emit "above click"; }
+}
+"#,
+    );
+    assert_eq!(move_to(&mut app, 50.0, 50.0), ["above hover"]);
+    assert_eq!(click(&mut app), ["above click"]);
+    assert_eq!(move_to(&mut app, 150.0, 150.0), ["below hover"]);
+    assert_eq!(click(&mut app), ["below click"]);
+}
+
+#[test]
+fn down_outside_counts_descendants_drawn_outside() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 100px;
+  height: 100px;
+  on down-outside { emit "outside"; }
+
+  // Drawn below its parent, outside of its bounds.
+  with button {
+    position: absolute;
+    top: 150px;
+    width: 100px;
+    height: 100px;
+    on click { emit "option"; }
+  }
+}
+"#,
+    );
+    move_to(&mut app, 50.0, 50.0);
+    assert!(click(&mut app).is_empty());
+    move_to(&mut app, 50.0, 200.0);
+    assert_eq!(click(&mut app), ["option"]);
+    move_to(&mut app, 400.0, 400.0);
+    assert_eq!(click(&mut app), ["outside"]);
+}
+
+#[test]
+fn dragging_a_scroll_pane_is_not_a_click() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  flex-direction: column;
+  overflow-y: scroll;
+  drag-scroll: true;
+
+  with button {
+    width: 200px;
+    height: 600px;
+    flex-shrink: 0;
+    on click { emit "click"; }
+  }
+}
+"#,
+    );
+    move_to(&mut app, 100.0, 150.0);
+    assert_eq!(click(&mut app), ["click"]);
+
+    mouse(&mut app, ButtonState::Pressed);
+    move_to(&mut app, 100.0, 50.0);
+    let ev = mouse(&mut app, ButtonState::Released);
+    assert!(ev.is_empty(), "{ev:?}");
+    let scroll = app
+        .world_mut()
+        .query::<(&Node, &ScrollPosition)>()
+        .iter(app.world())
+        .find(|(n, _)| n.overflow.y == OverflowAxis::Scroll)
+        .map(|(_, s)| s.y)
+        .unwrap();
+    assert_eq!(scroll, 100.0);
+}
+
+#[test]
+fn nested_buttons_both_react() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout button {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  on hover { emit "outer hover"; }
+  on leave { emit "outer leave"; }
+  on click { emit "outer click"; }
+  with button {
+    width: 100px;
+    height: 100px;
+    on hover { emit "inner hover"; }
+    on leave { emit "inner leave"; }
+    on click { emit "inner click"; }
+  }
+}
+"#,
+    );
+    assert_eq!(move_to(&mut app, 150.0, 150.0), ["outer hover"]);
+    assert_eq!(move_to(&mut app, 50.0, 50.0), ["inner hover"]);
+    assert_eq!(sorted(click(&mut app)), ["inner click", "outer click"]);
+    assert_eq!(move_to(&mut app, 150.0, 150.0), ["inner leave"]);
+    assert_eq!(click(&mut app), ["outer click"]);
+}
+
+#[test]
+fn overlays_block_buttons_below_them() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+var backdrop = true;
+layout button {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  on hover { emit "hover"; }
+  on click { emit "click"; }
+}
+// A modal backdrop over the button.
+layout div if $backdrop {
+  position: absolute;
+  width: 300px;
+  height: 300px;
+  background-color: #00000080;
+}
+// A transparent full screen layout, which lets the pointer through.
+layout div {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+}
+"#,
+    );
+    assert!(move_to(&mut app, 50.0, 50.0).is_empty());
+    assert!(click(&mut app).is_empty());
+
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("backdrop", false);
+    assert_eq!(step(&mut app), ["hover"]);
+    assert_eq!(click(&mut app), ["click"]);
+}
+
+/// Loads `assets/widgets.neko_ui`, which uses every built-in widget.
+fn widgets_app() -> App {
+    let mut app = app_sized(1600, 900);
+    let server = app.world().resource::<AssetServer>().clone();
+    // Without rendering, the camera does not know the window's size, so
+    // percentages of the screen would be 0. Give the tree a parent instead.
+    let screen = app
+        .world_mut()
+        .spawn(Node {
+            width: Val::Px(1600.0),
+            height: Val::Px(900.0),
+            ..default()
+        })
+        .id();
+    let tree = app
+        .world_mut()
+        .spawn((
+            NekoUITree::new(server.load("widgets.neko_ui")),
+            ChildOf(screen),
+        ))
+        .id();
+    let start = std::time::Instant::now();
+    while !app.world().get::<NekoUITree>(tree).unwrap().is_loaded() {
+        assert!(start.elapsed().as_secs() < 20, "timed out");
+        app.update();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    step(&mut app);
+    app
+}
+
+fn has_text(app: &mut App, text: &str) -> bool {
+    app.world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .any(|t| t.0 == text)
+}
+
+fn count_text(app: &mut App, text: &str) -> usize {
+    app.world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .filter(|t| t.0 == text)
+        .count()
+}
+
+/// Moves the pointer to the center of the only text with the given content.
+fn point_at_text(app: &mut App, text: &str) -> Vec<String> {
+    let found: Vec<Vec2> = app
+        .world_mut()
+        .query::<(&Text, &bevy::ui::UiGlobalTransform)>()
+        .iter(app.world())
+        .filter(|(t, _)| t.0 == text)
+        .map(|(_, g)| g.translation)
+        .collect();
+    assert_eq!(found.len(), 1, "expected one text `{text}`");
+    move_to(app, found[0].x as f64, found[0].y as f64)
+}
+
+/// Clicks the only text with the given content.
+fn click_text(app: &mut App, text: &str) -> Vec<String> {
+    let mut ev = point_at_text(app, text);
+    ev.extend(click(app));
+    ev
+}
+
+#[test]
+fn builtin_tooltips_show_on_hover() {
+    let mut app = widgets_app();
+    let tip_text = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, t)| t.0 == "Starts the bar over.")
+        .map(|(e, _)| e)
+        .expect("tooltip text");
+    let tip = app.world().get::<ChildOf>(tip_text).unwrap().parent();
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Hidden)
+    );
+
+    point_at_text(&mut app, "Reset");
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Visible)
+    );
+
+    move_to(&mut app, 1.0, 1.0);
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Hidden)
+    );
+}
+
+#[test]
+fn builtin_stateful_widgets_work() {
+    let mut app = widgets_app();
+
+    // Number spinner: 2, limited to 1..=8.
+    assert!(has_text(&mut app, "2"));
+    let mut ev = click_text(&mut app, "+");
+    assert!(has_text(&mut app, "3"));
+    ev.extend(click_text(&mut app, "-"));
+    ev.extend(click_text(&mut app, "-"));
+    ev.extend(click_text(&mut app, "-"));
+    assert!(has_text(&mut app, "1"));
+    assert_eq!(ev.len(), 3, "the limit does not emit: {ev:?}");
+
+    // Selector.
+    let ev = click_text(&mut app, "Hard!");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert!(
+        ev[0].contains("difficulty") && ev[0].contains("hard"),
+        "{ev:?}"
+    );
+
+    // Dropdown: closed until clicked.
+    assert!(!has_text(&mut app, "2560x1440"));
+    click_text(&mut app, "1920x1080 (recommended)");
+    assert!(has_text(&mut app, "2560x1440"));
+    let ev = click_text(&mut app, "2560x1440");
+    assert!(
+        ev[0].contains("resolution") && ev[0].contains("2560x1440"),
+        "{ev:?}"
+    );
+    // Closed again, showing the choice.
+    assert!(!has_text(&mut app, "1280x720"));
+    assert!(has_text(&mut app, "2560x1440"));
+
+    // Tree view: the first tree starts open, its branches closed.
+    assert!(has_text(&mut app, "Weapons"));
+    assert_eq!(count_text(&mut app, "Sword"), 0);
+    click_text(&mut app, "Weapons");
+    assert_eq!(count_text(&mut app, "Sword"), 1);
+    click_text(&mut app, "Bow");
+    assert!(has_text(&mut app, "Arrows x20"));
+    let ev = click_text(&mut app, "Arrows x20");
+    assert!(ev[0].contains("arrows"), "{ev:?}");
+    click_text(&mut app, "Weapons");
+    assert_eq!(count_text(&mut app, "Sword"), 0);
+}
+
+#[test]
+fn named_scroll_panes_keep_their_position() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+var shown = true;
+layout div if $shown {
+  id pane;
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  flex-direction: column;
+  overflow-y: scroll;
+  background-color: #222;
+  with div { width: 200px; height: 600px; flex-shrink: 0; }
+}
+"#,
+    );
+    move_to(&mut app, 100.0, 100.0);
+    let window = window(&mut app);
+    app.world_mut().write_message(MouseWheel {
+        unit: MouseScrollUnit::Pixel,
+        x: 0.0,
+        y: -150.0,
+        window,
+    });
+    step(&mut app);
+    let scroll = |app: &mut App| {
+        app.world_mut()
+            .query::<(&Node, &ScrollPosition)>()
+            .iter(app.world())
+            .find(|(n, _)| n.overflow.y == OverflowAxis::Scroll)
+            .map(|(_, s)| s.y)
+    };
+    assert_eq!(scroll(&mut app), Some(150.0));
+
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    for shown in [false, true] {
+        app.world_mut()
+            .get_mut::<NekoUITree>(tree)
+            .unwrap()
+            .set_var("shown", shown);
+        step(&mut app);
+    }
+    assert_eq!(scroll(&mut app), Some(150.0));
+}

@@ -136,9 +136,20 @@ fn spawn_element(
     rt: &mut Runtime,
     id: Id,
 ) -> Option<Entity> {
+    let wants_pointer = rt.wants_pointer(id);
     let e = rt.elems.get_mut(id)?;
     if e.entity.is_none() {
         let (entity, internal) = spawn_native(commands, e.native, NekoElement { tree, id });
+        // Tracks the pointer without blocking it, for scrolling, pointer
+        // tracking and `down-outside`.
+        let mut ec = commands.entity(entity);
+        ec.insert(bevy::ui::RelativeCursorPosition::default());
+        if wants_pointer {
+            ec.insert(input::NekoPointer::default());
+        }
+        if let Some(scroll) = e.scroll {
+            ec.insert(ScrollPosition(scroll));
+        }
         e.entity = Some(entity);
         e.internal = internal;
     }

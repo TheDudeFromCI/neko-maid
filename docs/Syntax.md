@@ -359,7 +359,7 @@ layout div {
 }
 ```
 
-Interactive native widgets also receive **native classes** automatically:
+Elements also receive **native classes** automatically:
 
 | Class      | When                                           |
 | ---------- | ---------------------------------------------- |
@@ -371,7 +371,25 @@ Interactive native widgets also receive **native classes** automatically:
 ```nekomaid
 style button +hover { background-color: #945710; }
 style button +down { background-color: #8f7a65; }
+style div +card +hover { border-color: white; }
 ```
+
+### The pointer
+
+As in HTML, the pointer is over the topmost element under it and all of that
+element's ancestors. So a `div` stays hovered while the pointer is over a
+button inside of it, and the button works as usual. A click on the button is
+also a click on the `div`. Elements drawn over others, such as a dialog over
+the rest of the UI, hide what is below them from the pointer, but never hide
+their own ancestors, even when a descendant is drawn outside of its parent.
+
+Only elements that draw something (a background color, an image or text),
+react to the pointer (interactive widgets, and elements with a `hover` or
+`down` style or an [interaction trigger](#triggers)), or scroll can be under
+the pointer. Transparent containers, such as a full screen layout, let the
+pointer through to whatever is below them. To make an invisible element catch
+the pointer, such as a backdrop that closes a dialog, give it an `on click`
+block or a nearly transparent background.
 
 ## Widgets
 
@@ -1212,7 +1230,11 @@ with a plain wheel. The innermost element under the pointer scrolls first,
 and once it reaches its end, the wheel scrolls the one around it.
 
 Add `drag-scroll: true` to also scroll by pressing and dragging, as on a
-touch screen. Dragging a slider inside of it moves the slider instead.
+touch screen. Dragging a slider inside of it moves the slider instead, and a
+press that turned into a drag is not a click.
+
+An element with an [`id`](#named-elements) keeps its scroll position when it
+is removed and created again, or when the UI is rebuilt.
 
 ```nekomaid
 layout div {

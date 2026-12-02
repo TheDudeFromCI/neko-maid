@@ -48,17 +48,19 @@ impl Plugin for NekoMaidPlugin {
             .add_message::<KeyboardInput>()
             .add_message::<MouseWheel>()
             .init_resource::<NekoFocus>()
+            .init_resource::<render::scroll::ScrollDragState>()
+            .init_resource::<render::input::UnderPointer>()
             .add_systems(
                 Update,
                 (
                     render::asset_events,
                     render::build_trees,
-                    render::input::interactions,
+                    render::input::pointer,
                     render::input::slider_drag,
                     render::input::text_input,
-                    render::scroll::track_scroll_nodes,
                     render::scroll::wheel_scroll,
                     render::scroll::drag_scroll,
+                    render::input::save_scroll,
                     render::update_trees,
                     render::apply_props,
                 )

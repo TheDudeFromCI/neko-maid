@@ -358,6 +358,8 @@ pub(crate) struct ElemState {
     /// The `state`s of the widgets the element is the root of, as
     /// `(widget, state, value)`.
     pub states: Vec<(Arc<str>, Arc<str>, Value)>,
+    /// The scroll position of an element with `overflow: scroll`.
+    pub scroll: Option<Vec2>,
 }
 
 /// A realized native element.
@@ -422,6 +424,8 @@ pub(crate) struct Elem {
     pub intrinsic: Option<Id>,
     /// The last resolved `value` property.
     pub value_prop: Value,
+    /// The scroll position, kept for named elements.
+    pub scroll: Option<Vec2>,
 }
 
 /// An event emitted by the UI.
@@ -491,6 +495,8 @@ pub(crate) struct Runtime {
     pub children_dirty: Vec<Option<Id>>,
     /// Elements listening for `on event`.
     pub event_handlers: Vec<(Id, u16)>,
+    /// Elements listening for `on down-outside`.
+    pub outside_handlers: Vec<(Id, u16)>,
     /// Events waiting to be dispatched to `on event` handlers.
     pub pending_events: VecDeque<Value>,
     /// `on load` triggers waiting to fire.
@@ -560,6 +566,7 @@ impl Runtime {
             despawned: Vec::new(),
             children_dirty: Vec::new(),
             event_handlers: Vec::new(),
+            outside_handlers: Vec::new(),
             pending_events: VecDeque::new(),
             pending_loads: Vec::new(),
             animating: Vec::new(),
@@ -969,6 +976,56 @@ impl Runtime {
         self.refresh_class(elem, id);
     }
 
+    /// Whether an element reacts to the pointer: interactive widgets, and
+    /// other elements that use the `hover` and `down` classes or interaction
+    /// triggers.
+    pub fn wants_pointer(&self, elem: Id) -> bool {
+        let Some(e) = self.elems.get(elem) else {
+            return false;
+        };
+        if e.native.is_interactive() {
+            return true;
+        }
+        let hover = self
+            .program
+            .native_class(crate::compile::props::native_class::HOVER);
+        let down = self
+            .program
+            .native_class(crate::compile::props::native_class::DOWN);
+        let selected = |c: u16| {
+            self.program
+                .selector_classes
+                .get(c as usize)
+                .copied()
+                .unwrap_or(false)
+        };
+        selected(hover)
+            || selected(down)
+            || e.triggers.iter().any(|t| match t.tpl.kind {
+                TriggerKind::Interaction(_) | TriggerKind::DownOutside => true,
+                TriggerKind::ClassAdded(c) | TriggerKind::ClassRemoved(c) => {
+                    c == hover || c == down
+                }
+                _ => false,
+            })
+    }
+
+    /// Fires the `down-outside` triggers of every element that is not
+    /// `inside`, which is given the element's entity.
+    pub fn down_outside(&mut self, inside: impl Fn(Entity) -> bool) {
+        let elems = &self.elems;
+        self.outside_handlers.retain(|(e, _)| elems.contains(*e));
+        let fired: Vec<(Id, u16)> = self
+            .outside_handlers
+            .iter()
+            .filter(|(e, _)| !self.elems[*e].entity.is_some_and(&inside))
+            .copied()
+            .collect();
+        for (elem, t) in fired {
+            self.fire_trigger(elem, t, Value::Null);
+        }
+    }
+
     /// Fires the `on` blocks of an element for an interaction. Their
     /// `local` is the element's `$value`, if it has one.
     pub fn interact(&mut self, elem: Id, kind: InteractionKind) {
@@ -1037,6 +1094,7 @@ impl Runtime {
                     })
                 })
                 .collect(),
+            scroll: e.scroll,
         }
     }
 
@@ -1073,6 +1131,7 @@ impl Runtime {
         for p in marks {
             self.mark_prop_dirty(elem, p);
         }
+        self.elems[elem].scroll = state.scroll;
         for (widget, name, v) in state.states {
             let cell = self.elems[elem].levels.iter().find_map(|l| {
                 let w = &program.widgets[l.widget as usize];

@@ -55,18 +55,14 @@ pub(crate) fn spawn_native(
         NativeKind::Img => {
             e.insert(ImageNode::default());
         }
-        NativeKind::Button | NativeKind::Checkbox => {
-            e.insert((Button, NekoInteractive::default()));
+        NativeKind::Button | NativeKind::Checkbox | NativeKind::TextInput => {
+            e.insert(NekoInteractive::default());
         }
         NativeKind::Slider => {
             e.insert((
-                Button,
                 NekoInteractive::default(),
                 RelativeCursorPosition::default(),
             ));
-        }
-        NativeKind::TextInput => {
-            e.insert((Button, NekoInteractive::default()));
         }
     }
     let id = e.id();

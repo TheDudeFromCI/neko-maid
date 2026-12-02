@@ -5,6 +5,8 @@ use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
 use bevy::ui::RelativeCursorPosition;
 
+use super::input::UnderPointer;
+
 use super::apply::NekoInteractive;
 use crate::compile::props;
 use crate::tree::{NekoElement, NekoUITree};
@@ -45,33 +47,12 @@ fn max_scroll(computed: &ComputedNode) -> Vec2 {
         * computed.inverse_scale_factor
 }
 
-/// Lets the focus system track the pointer over elements that scroll.
-#[allow(clippy::type_complexity)]
-pub(crate) fn track_scroll_nodes(
-    nodes: Query<
-        (Entity, &Node),
-        (
-            With<NekoElement>,
-            Changed<Node>,
-            Without<RelativeCursorPosition>,
-        ),
-    >,
-    mut commands: Commands,
-) {
-    for (entity, node) in &nodes {
-        if scroll_axes(node).any() {
-            commands
-                .entity(entity)
-                .insert(RelativeCursorPosition::default());
-        }
-    }
-}
-
 /// Scrolls the innermost scroll container under the pointer that can still
 /// move in the wheel's direction. Holding Shift scrolls sideways.
 pub(crate) fn wheel_scroll(
     mut wheel: MessageReader<MouseWheel>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
+    under: Res<UnderPointer>,
     mut nodes: ScrollQuery,
 ) {
     let mut delta = Vec2::ZERO;
@@ -93,7 +74,7 @@ pub(crate) fn wheel_scroll(
 
     let mut hovered: Vec<_> = nodes
         .iter()
-        .filter(|(_, _, node, _, cursor, _)| cursor.cursor_over && scroll_axes(node).any())
+        .filter(|(e, _, node, _, _, _)| under.0.contains(e) && scroll_axes(node).any())
         .map(|(entity, _, _, computed, _, _)| (computed.stack_index, entity))
         .collect();
     // Innermost first.
@@ -120,9 +101,24 @@ pub(crate) fn wheel_scroll(
     }
 }
 
+/// The drag of a scroll container, if one is going on.
+#[derive(Resource, Debug, Default)]
+pub(crate) struct ScrollDragState {
+    /// The ongoing drag.
+    drag: Option<ScrollDrag>,
+}
+
+impl ScrollDragState {
+    /// Whether the pointer is dragging a container far enough to scroll it.
+    /// The press that started it then does not count as a click.
+    pub fn moving(&self) -> bool {
+        self.drag.as_ref().is_some_and(|d| d.moving)
+    }
+}
+
 /// An ongoing drag of a scroll container.
 #[derive(Debug)]
-pub(crate) struct ScrollDrag {
+struct ScrollDrag {
     /// The container.
     entity: Entity,
     /// The pointer position in the container when the drag started, from
@@ -137,7 +133,8 @@ pub(crate) struct ScrollDrag {
 /// Scrolls containers with `drag-scroll: true` while the pointer drags them.
 pub(crate) fn drag_scroll(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
-    mut drag: Local<Option<ScrollDrag>>,
+    mut state: ResMut<ScrollDragState>,
+    under: Res<UnderPointer>,
     trees: Query<&NekoUITree>,
     widgets: Query<&NekoInteractive>,
     mut nodes: ScrollQuery,
@@ -145,6 +142,7 @@ pub(crate) fn drag_scroll(
     let Some(mouse) = mouse else {
         return;
     };
+    let drag = &mut state.drag;
     if !mouse.pressed(MouseButton::Left) {
         *drag = None;
         return;
@@ -165,8 +163,8 @@ pub(crate) fn drag_scroll(
         };
         *drag = nodes
             .iter()
-            .filter(|(_, el, node, _, cursor, _)| {
-                cursor.cursor_over && scroll_axes(node).any() && enabled(el)
+            .filter(|(e, el, node, _, _, _)| {
+                under.0.contains(e) && scroll_axes(node).any() && enabled(el)
             })
             .max_by_key(|(_, _, _, computed, _, _)| computed.stack_index)
             .and_then(|(entity, _, _, _, cursor, scroll)| {

@@ -517,6 +517,7 @@ impl Runtime {
             triggers: fwd.triggers,
             intrinsic: fwd.intrinsic,
             value_prop: Value::Null,
+            scroll: None,
         });
         self.own(Owned::Elem(elem));
 
@@ -614,6 +615,7 @@ impl Runtime {
             match &t.tpl.kind {
                 TriggerKind::Load => self.pending_loads.push((elem, i as u16)),
                 TriggerKind::Event => self.event_handlers.push((elem, i as u16)),
+                TriggerKind::DownOutside => self.outside_handlers.push((elem, i as u16)),
                 TriggerKind::Changed(src) | TriggerKind::Push(src) => {
                     let watched = match src {
                         ExprSrc::Dyn(e)
