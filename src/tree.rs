@@ -2,6 +2,8 @@
 
 use std::sync::Arc;
 
+#[cfg(feature = "picking")]
+use bevy::picking::Pickable;
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 
@@ -36,8 +38,14 @@ use crate::value::Value;
 ///     }
 /// }
 /// ```
+///
+/// The root node only holds the tree's elements: it is not drawn and, with
+/// the `picking` feature, does not block picking, so a tree never hides the
+/// world or other UI behind it from the mouse. Its elements are pickable as
+/// usual.
 #[derive(Component)]
-#[require(Node)]
+#[cfg_attr(feature = "picking", require(Node, Pickable = Pickable::IGNORE))]
+#[cfg_attr(not(feature = "picking"), require(Node))]
 pub struct NekoUITree {
     /// The UI asset.
     asset: Handle<NekoMaidUI>,

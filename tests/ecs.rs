@@ -707,3 +707,20 @@ layout div {
         vec![Value::Number(0.5), Value::Number(0.9)]
     );
 }
+
+#[test]
+fn tree_roots_do_not_block_picking() {
+    use bevy::picking::Pickable;
+
+    let mut app = app();
+    let tree = spawn(&mut app, "layout div { width: 10px; }");
+    let plate = app
+        .world_mut()
+        .spawn(Neko3dUITree::new(Handle::default()))
+        .id();
+    app.update();
+    for root in [tree, plate] {
+        let pickable = app.world().get::<Pickable>(root).expect("pickable");
+        assert!(!pickable.should_block_lower && !pickable.is_hoverable);
+    }
+}

@@ -25,5 +25,7 @@ pretty_assertions = "1.4"
 rand = "0.9.2"
 
 [features]
-default = ["hot-reload"]
+default = ["hot-reload", "picking"]
 hot-reload = ["bevy/file_watcher"]
+# Keeps the root node of trees from blocking picking.
+picking = ["bevy/bevy_picking"]
