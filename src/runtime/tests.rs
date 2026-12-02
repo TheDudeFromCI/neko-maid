@@ -1380,7 +1380,7 @@ fn widget_state_is_set_by_on_blocks() {
 }
 
 #[test]
-fn widget_state_starts_from_its_initial_value_only() {
+fn widget_state_follows_its_expression() {
     let mut r = rt(&format!(
         "{SPINNER} var s = 1; layout number-spinner {{ start: $s; }}"
     ));
@@ -1388,9 +1388,15 @@ fn widget_state_starts_from_its_initial_value_only() {
     let b = buttons(&r);
     press(&mut r, b[1]);
     assert_eq!(texts(&r), ["-", "2", "+"]);
-    // Changing what it started from does not reset it.
+    // A change to its expression wins over `set`...
     set(&mut r, "s", 10);
-    assert_eq!(texts(&r), ["-", "2", "+"]);
+    assert_eq!(texts(&r), ["-", "10", "+"]);
+    // ...until the next `set`.
+    press(&mut r, b[0]);
+    assert_eq!(texts(&r), ["-", "9", "+"]);
+    // Setting the expression to the value it already had changes nothing.
+    set(&mut r, "s", 10);
+    assert_eq!(texts(&r), ["-", "9", "+"]);
 }
 
 #[test]
@@ -1477,4 +1483,62 @@ layout slider {
     r.update(0.0);
     let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
     assert_eq!(events, [Value::from("high 0.75")]);
+}
+
+#[test]
+fn docs_collapsible_example() {
+    let mut r = rt(r#"
+animation turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
+animation fade-in {
+  time: 0.2s;
+  keyframes {
+    0 { opacity: 0 inherit; translate-y: -6px; }
+    1 { opacity: 1 inherit; translate-y: 0px; }
+  }
+}
+def collapsible {
+  input title = "";
+  input open = false;
+  state expanded = $open;
+  layout div {
+    flex-direction: column;
+    with button {
+      on click { set expanded = not $expanded; }
+      with p {
+        text: ">";
+        rotation: if $expanded then 90 else 0 target;
+        on target-changed(rotation) { play turn continue; }
+      }
+      with p { text: $title; }
+    }
+    with div if $expanded {
+      on load { play fade-in; }
+      output;
+    }
+  }
+}
+layout collapsible {
+  title: "Settings";
+  with p { text: "Volume"; }
+}
+"#);
+    assert_eq!(texts(&r), [">", "Settings"]);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), [">", "Settings", "Volume"]);
+    let arrow = elems(&r)[2];
+    r.update(0.075);
+    let half = get(&r, arrow, "rotation").as_f64().unwrap();
+    assert!(half > 0.0 && half < 90.0, "{half}");
+    r.update(0.2);
+    assert_eq!(get(&r, arrow, "rotation"), Value::from(90));
+    press(&mut r, b);
+    assert_eq!(texts(&r), [">", "Settings"]);
 }

@@ -86,6 +86,9 @@ pub(crate) enum Effect {
     For(Id),
     /// A watched value of a `changed`/`push` trigger changed.
     Trigger(Id, u16),
+    /// The expression of a widget `state` changed. Holds the state's cell,
+    /// which takes the new value.
+    State(Id),
 }
 
 /// A reactive value.

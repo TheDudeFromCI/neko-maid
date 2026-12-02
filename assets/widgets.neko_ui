@@ -120,17 +120,17 @@ layout div {
   with div {
     class panel;
     with p { class title; text: "Choices"; }
-    with number-spinner { name: "players"; start: 2; min: 1; max: 8; }
+    with number-spinner { name: "players"; value: 2; min: 1; max: 8; }
     with selector {
       name: "difficulty";
       options: ["easy", "normal", "hard"];
-      start: "normal";
+      value: "normal";
       labels: { easy: "Easy", normal: "Normal", hard: "Hard!" };
     }
     with dropdown {
       name: "resolution";
       options: ["1280x720", "1920x1080", "2560x1440"];
-      start: "1920x1080";
+      value: "1920x1080";
       labels: { "1920x1080": "1920x1080 (recommended)" };
     }
     with p { width: 260px; text: $last-choice; }

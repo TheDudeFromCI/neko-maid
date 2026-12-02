@@ -388,10 +388,15 @@ impl Runtime {
                 let wframe = self.create_frame(wt.frame, Some(global), &mut |rt, sd, frame| {
                     let i = match sd {
                         SlotDef::Input(i) => i,
-                        // Evaluated once. Afterwards, only `set` changes it.
+                        // Takes the value of its expression whenever that
+                        // changes, and `set` changes it in between.
                         SlotDef::State(src) => {
-                            let v = rt.eval_in(src, frame, None);
-                            return rt.new_source(v);
+                            let b = rt.bind(src, frame);
+                            let state = rt.new_source(rt.read(&b));
+                            if let BSrc::Cell(c) = b {
+                                rt.add_effect(c, Effect::State(state));
+                            }
+                            return state;
                         }
                         _ => return Id::NULL,
                     };

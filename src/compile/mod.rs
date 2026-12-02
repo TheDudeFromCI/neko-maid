@@ -28,8 +28,9 @@ pub(crate) enum SlotDef {
     Value(ExprSrc),
     /// A widget input, by index.
     Input(u16),
-    /// A widget `state`, with its initial expression. Evaluated once when the
-    /// widget is created; afterwards only `set` changes it.
+    /// A widget `state`, with its expression. The state takes the value of
+    /// the expression when it is created and whenever the expression
+    /// changes; `set` changes it in between.
     State(ExprSrc),
     /// The `$value` of an interactive widget.
     Intrinsic,

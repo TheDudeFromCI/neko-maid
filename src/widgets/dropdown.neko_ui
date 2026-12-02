@@ -5,7 +5,7 @@
 //   with dropdown {
 //     name: "resolution";
 //     options: ["1280x720", "1920x1080", "2560x1440"];
-//     start: "1920x1080";
+//     value: "1920x1080";
 //     labels: { "1920x1080": "1080p" };   // optional
 //   }
 //
@@ -69,15 +69,15 @@ def dropdown {
   input name = null;
   // The values to choose from.
   input options = [];
-  // The value chosen at the start, or `null` for none.
-  input start = null;
+  // The chosen value, or `null` for none. Changing it changes the choice.
+  input value = null;
   // The text shown for each value, by value. Values without one show
   // themselves.
   input labels = {};
   // The text shown while nothing is chosen.
   input placeholder = "Choose...";
 
-  state selected = $start;
+  state selected = $value;
   state open = false;
 
   layout div {

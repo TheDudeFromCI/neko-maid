@@ -16,6 +16,7 @@ impl Runtime {
             }
             Effect::If(f) | Effect::For(f) => self.frags.contains(*f),
             Effect::StyleProp(..) | Effect::StyleCond(_) => true,
+            Effect::State(c) => self.cells.contains(*c),
         }
     }
 
@@ -23,6 +24,7 @@ impl Runtime {
     pub(super) fn run_effect(&mut self, effect: Effect, old: Value, new: Value) {
         match effect {
             Effect::ElemProp(e, p) => self.mark_prop_dirty(e, p),
+            Effect::State(c) => self.set_source(c, new),
             Effect::StyleProp(s, p) => {
                 let mut list = std::mem::take(&mut self.styles[s as usize].active_elems);
                 list.retain(|e| {

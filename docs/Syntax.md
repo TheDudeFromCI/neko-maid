@@ -442,8 +442,8 @@ together, such as buttons that change a number shown next to them:
 
 ```nekomaid
 def number-spinner {
-  input start = 0;
-  state count = $start;
+  input value = 0;
+  state count = $value;
 
   layout div {
     with button {
@@ -459,64 +459,144 @@ def number-spinner {
 }
 
 layout div {
-  with number-spinner { start: 5; }
-  with number-spinner;   // has its own count
+  with number-spinner { value: 5; }
+  with number-spinner;   // has its own count, starting at 0
 }
 ```
 
-- States are declared at the top of a `def`, next to its inputs. Every use
-  of the widget has its own states.
-- The value after `=` is only the starting value. It is computed once, when
-  the widget is created, and later changes to it, such as to an input it
-  uses, do not reset the state.
-- `set` can only be used in `on` blocks inside the widget's `def`, and only
-  on the states of that widget. Children given to the widget from outside
-  cannot see or set them, just like its inputs and locals.
-- Anything that uses a state updates when it changes, including
-  `on changed($count)`. Actions after a `set` in the same `on` block see the
-  new value.
-- A widget used with an `id` keeps its states when it is removed and created
-  again, or when the UI is rebuilt.
-- More than 4096 `set`s in one frame, as when an `on changed` sets the state it
-  watches, stop with a warning.
+States are declared at the top of a `def`, next to its inputs, and every use
+of the widget has its own. `set` can only be used in `on` blocks inside the
+widget's `def`, and only on that widget's states. Children given to the
+widget from outside cannot see or set them, just like its inputs and locals.
 
-Use `emit` to tell the engine about changes, as the
-[built-in widgets](#built-in-widgets) do.
+#### Where the value comes from
 
-### Outputs
+The expression after `=` is not just a starting value: the state follows it.
+A state has a value from two places, and the one that changed last wins:
 
-A widget can define named outputs where the children given to it are placed.
-Children choose an output with `in`; without it they go to the `default`
-output.
+1. Its expression. When the widget is created, and whenever the expression's
+   value changes, the state takes that value.
+2. `set`. It changes the state until the expression changes again.
+
+This is the same rule as the `value` property of sliders, text inputs and
+checkboxes.
+
+It matters because an input is not a constant: where the widget is used, an
+input can be given any expression, including global variables that the
+engine changes. So the engine can control a widget, while the user can still
+change it:
 
 ```nekomaid
-def card {
-  layout div {
-    with div { output head; }
-    with div { output body; }
-  }
-}
+var players = 2;
 
-layout card {
-  with p in head { text: "Title"; }
-  with p in body { text: "Content"; }
-}
-
-def tagline {
-  layout div {
-    // Shorthand for `output default;`
-    output;
-  }
-}
-
-layout tagline {
-  // No `in`, so this goes to the default output.
-  with p { text: "Tag"; }
+layout div {
+  // Starts at 2. The buttons change it, and so does the engine.
+  with number-spinner { value: $players; }
 }
 ```
 
-Children placed into an output are evaluated where they are written, so they
-can use the variables of the place they were written in.
+```rust
+// Shows 4 right away, whatever the user had set it to.
+tree.set_var("players", 4);
+```
+
+Setting the variable to the value it already has changes nothing, so the
+user's choice is kept until the engine actually sends something new. To
+keep the engine up to date, `emit` the new value whenever the user changes it,
+and store it in the variable:
+
+```nekomaid
+def number-spinner {
+  input value = 0;
+  state count = $value;
+
+  layout div {
+    with button {
+      on click {
+        set count = $count + 1;
+        emit { players: $count };   // `$count` is already the new value
+      }
+      with p { text: "+"; }
+    }
+    with p { text: $count; }
+  }
+}
+```
+
+```rust
+fn on_ui_event(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoUITree>) {
+    for event in events.read() {
+        if let Some(players) = event.value.get("players") {
+            trees.get_mut(event.tree).unwrap().set_var("players", players.clone());
+        }
+    }
+}
+```
+
+#### Reacting to state
+
+Anything that reads a state updates when it changes: properties, classes,
+`if` and `for`, and `on changed($state)`. Actions after a `set` in the same
+`on` block already see the new value. This makes states work well with
+[targets](#targets) and animations. A section that opens and closes, with an
+arrow that turns and a body that fades in:
+
+```nekomaid
+animation turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
+
+animation fade-in {
+  time: 0.2s;
+  keyframes {
+    0 { opacity: 0 inherit; translate-y: -6px; }
+    1 { opacity: 1 inherit; translate-y: 0px; }
+  }
+}
+
+def collapsible {
+  input title = "";
+  input open = false;
+  state expanded = $open;
+
+  layout div {
+    flex-direction: column;
+
+    with button {
+      on click { set expanded = not $expanded; }
+      with p {
+        text: ">";
+        // The arrow turns to where it should be, instead of jumping.
+        rotation: if $expanded then 90 else 0 target;
+        on target-changed(rotation) { play turn continue; }
+      }
+      with p { text: $title; }
+    }
+
+    with div if $expanded {
+      on load { play fade-in; }
+      output;
+    }
+  }
+}
+
+layout collapsible {
+  title: "Settings";
+  with p { text: "Volume, controls, ..."; }
+}
+```
+
+#### Keeping state
+
+A widget used with an `id` keeps its states when it is removed and created
+again, or when the UI is rebuilt, like the other [named element](#named-elements)
+state. More than 4096 `set`s in one frame, as when an `on changed` sets the
+state it watches, stop with a warning.
 
 ## Conditions and Loops
 
@@ -944,7 +1024,7 @@ layout div {
   with dropdown {
     name: "resolution";
     options: ["1280x720", "1920x1080"];
-    start: "1920x1080";
+    value: "1920x1080";
   }
 }
 ```
@@ -954,14 +1034,17 @@ layout div {
 | `neko://progress-bar`     | `progress-bar`    | `value` (0 to 1), `color`. Children are drawn centered on top of the bar. |
 | `neko://loading-spinner`  | `loading-spinner` | `size`, `thickness`, `color`, `speed` (turns per second). |
 | `neko://tooltip`          | `tooltip`         | `text`. Shown while the pointer is over its parent, which must be a `button`, `slider`, `text-input` or `checkbox`. Add the `neko-tooltip-below` class to show it below the parent. Children are drawn below the text. |
-| `neko://number-spinner`   | `number-spinner`  | `name`, `start`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
-| `neko://selector`         | `selector`        | `name`, `options`, `start`, `labels`. A row of options, one of which is selected. |
-| `neko://dropdown`         | `dropdown`        | `name`, `options`, `start`, `labels`, `placeholder`. A button that opens a list of options. |
+| `neko://number-spinner`   | `number-spinner`  | `name`, `value`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
+| `neko://selector`         | `selector`        | `name`, `options`, `value`, `labels`. A row of options, one of which is selected. |
+| `neko://dropdown`         | `dropdown`        | `name`, `options`, `value`, `labels`, `placeholder`. A button that opens a list of options. |
 | `neko://tree-view`        | `tree-view`       | `name`, `item`, `open`. Items are dicts with a `label`, an optional `value` and optional `children`; branches open and close when pressed. |
 
 The number spinner, selector, dropdown and tree view keep their value in a
-[state](#state), and emit `{ name: <name>, value: <value> }` when it changes
-(the tree view, when an item is pressed). `options` is a list of values, and
+[state](#state), and emit `{ name: <name>, value: <value> }` when the user
+changes it (the tree view, when an item is pressed). Their `value` input
+(`open` for the tree view) follows its expression, so
+`with dropdown { value: $resolution; }` lets the engine change the choice
+with `set_var`. `options` is a list of values, and
 `labels` an optional dict of the text to show for each value, by value.
 Give them an `id` to keep their value when the UI is rebuilt.
 

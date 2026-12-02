@@ -5,7 +5,7 @@
 //   with selector {
 //     name: "difficulty";
 //     options: ["easy", "normal", "hard"];
-//     start: "normal";
+//     value: "normal";
 //     labels: { easy: "Easy", normal: "Normal", hard: "Hard!" };   // optional
 //   }
 //
@@ -39,13 +39,14 @@ def selector {
   input name = null;
   // The values to choose from.
   input options = [];
-  // The value selected at the start, or `null` for none.
-  input start = null;
+  // The selected value, or `null` for none. Changing it changes the
+  // selection.
+  input value = null;
   // The text shown for each value, by value. Values without one show
   // themselves.
   input labels = {};
 
-  state selected = $start;
+  state selected = $value;
 
   layout div {
     class neko-selector;

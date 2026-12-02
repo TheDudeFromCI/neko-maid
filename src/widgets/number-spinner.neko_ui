@@ -2,7 +2,7 @@
 //
 //   import "neko://number-spinner";
 //
-//   with number-spinner { name: "players"; start: 2; min: 1; max: 8; }
+//   with number-spinner { name: "players"; value: 2; min: 1; max: 8; }
 //
 // When the number changes, emits `{ name: <name>, value: <number> }`. Give it
 // an `id` to keep the number when the UI is rebuilt.
@@ -38,8 +38,8 @@ style p +neko-number-spinner-sign { color: #ffffff; }
 def number-spinner {
   // The name sent with the events.
   input name = null;
-  // The number to start at.
-  input start = 0;
+  // The number. Changing it changes the shown number.
+  input value = 0;
   // The smallest and largest numbers. `null` for no limit.
   input min = null;
   input max = null;
@@ -48,7 +48,7 @@ def number-spinner {
   // The number of decimals to show.
   input decimals = 0;
 
-  state count = $start;
+  state count = $value;
 
   layout div {
     class neko-number-spinner;
