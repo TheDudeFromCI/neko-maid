@@ -17,7 +17,8 @@
 // Style it with `div +neko-dropdown` (and `+neko-open`),
 // `button +neko-dropdown-button`, `div +neko-dropdown-list`,
 // `button +neko-dropdown-option` (and `+neko-selected`) and the `p`s inside
-// them, `p +neko-dropdown-text`.
+// them, `p +neko-dropdown-text`. The arrow is `div +neko-dropdown-arrow`,
+// drawn with its right and bottom borders.
 
 style div +neko-dropdown {
   flex-direction: column;
@@ -62,6 +63,24 @@ style button +neko-dropdown-option +neko-selected { background-color: #4477ff; }
 
 style p +neko-dropdown-text { color: #ffffff; }
 
+style div +neko-dropdown-arrow {
+  width: 6px;
+  height: 6px;
+  margin-right: 2px;
+  border-thickness-right: 2px;
+  border-thickness-bottom: 2px;
+  border-color: #ffffff;
+}
+
+animation neko-dropdown-turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
+
 def dropdown {
   // The name sent with the events.
   input name = null;
@@ -91,9 +110,12 @@ def dropdown {
         text: if $selected == null then $placeholder
               else default($labels[str($selected)], $selected);
       }
-      with p {
-        class neko-dropdown-text;
-        text: if $open then "▴" else "▾";
+      // An arrow drawn from two borders, so that it does not depend on the
+      // font. It turns to point up while the list is open.
+      with div {
+        class neko-dropdown-arrow;
+        rotation: if $open then 225 else 45 target;
+        on target-changed(rotation) { play neko-dropdown-turn continue; }
       }
     }
 

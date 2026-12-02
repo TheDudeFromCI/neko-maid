@@ -606,10 +606,13 @@ fn boxes_with(app: &mut App, color: Color) -> Vec<(Vec2, Vec2)> {
             &BackgroundColor,
             &ComputedNode,
             &bevy::ui::UiGlobalTransform,
+            Option<&bevy::ui::CalculatedClip>,
         )>()
         .iter(app.world())
         .filter(|(b, ..)| b.0 == color)
-        .map(|(_, n, g)| (g.translation, n.size))
+        // Only what is drawn: nodes clipped away by their ancestors are not.
+        .filter(|(_, _, g, clip)| clip.is_none_or(|c| c.clip.contains(g.translation)))
+        .map(|(_, n, g, _)| (g.translation, n.size))
         .collect()
 }
 
@@ -624,6 +627,9 @@ layout div {
   width: 200px;
   height: 200px;
   flex-direction: column;
+  // Clipping sideways too, which Bevy's own scrollbar gutter would hide
+  // the scrollbar in.
+  overflow-x: clip;
   overflow-y: scroll;
   scrollbar-width: 10;
   scrollbar-color: #0000ff;
@@ -722,18 +728,19 @@ fn builtin_scroll_pane_scrolls_with_scrollbars() {
     assert!(!thumbs.is_empty());
     let before = thumbs[0].0;
 
-    point_at_text(&mut app, "Log line 2");
+    // It follows new lines, so it starts at the bottom. Scroll up.
+    point_at_text(&mut app, "Log line 30");
     let window = window(&mut app);
     app.world_mut().write_message(MouseWheel {
         unit: MouseScrollUnit::Line,
         x: 0.0,
-        y: -3.0,
+        y: 3.0,
         window,
     });
     step(&mut app);
     let after = boxes_with(&mut app, thumb)[0].0;
     assert_eq!(after.x, before.x);
-    assert!(after.y > before.y, "{before} -> {after}");
+    assert!(after.y < before.y, "{before} -> {after}");
 }
 
 #[test]
@@ -761,4 +768,124 @@ fn locale_example_switches_language_with_the_dropdown() {
     // Closed, showing the new language.
     assert!(has_text(&mut app, "Deutsch"));
     assert!(!has_text(&mut app, "English"));
+}
+
+#[test]
+fn scroll_follow_jumps_to_new_content() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+var lines = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+var edge = "bottom";
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 100px;
+  flex-direction: column;
+  overflow-y: scroll;
+  scroll-follow: $edge;
+  with div for local l of $lines { height: 20px; flex-shrink: 0; }
+}
+"#,
+    );
+    step(&mut app);
+    // Starts at the bottom: 200px of content in a 100px pane.
+    assert_eq!(scroll_y(&mut app), 100.0);
+
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    let push = |app: &mut App| {
+        app.world_mut()
+            .get_mut::<NekoUITree>(tree)
+            .unwrap()
+            .push_var("lines", 0);
+        step(app);
+        step(app);
+    };
+
+    // Scrolled up by the user, then a line is added: back to the bottom.
+    move_to(&mut app, 100.0, 50.0);
+    let window = window(&mut app);
+    app.world_mut().write_message(MouseWheel {
+        unit: MouseScrollUnit::Pixel,
+        x: 0.0,
+        y: 60.0,
+        window,
+    });
+    step(&mut app);
+    assert_eq!(scroll_y(&mut app), 40.0);
+    push(&mut app);
+    assert_eq!(scroll_y(&mut app), 120.0);
+
+    // `top` goes back to the top instead.
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("edge", "top");
+    step(&mut app);
+    push(&mut app);
+    assert_eq!(scroll_y(&mut app), 0.0);
+}
+
+#[test]
+fn text_areas_scroll_to_the_line_being_typed() {
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 300px;
+  height: 400px;
+  flex-direction: column;
+  with text-input { multiline: true; width: 200px; height: 100px; font-size: 16px; }
+  with p { text: "below"; }
+}
+"#,
+    );
+    move_to(&mut app, 100.0, 50.0);
+    click(&mut app);
+    let window = window(&mut app);
+    let press = |app: &mut App, key: Key, text: Option<&str>| {
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text: text.map(Into::into),
+            repeat: false,
+            window,
+        });
+        step(app);
+    };
+    // Many more lines than fit.
+    for _ in 0..12 {
+        press(&mut app, Key::Character("a".into()), Some("a"));
+        press(&mut app, Key::Enter, None);
+    }
+    press(&mut app, Key::Character("z".into()), Some("z"));
+
+    let (text, node, at, clip) = app
+        .world_mut()
+        .query::<(
+            &Text,
+            &ComputedNode,
+            &bevy::ui::UiGlobalTransform,
+            &bevy::ui::CalculatedClip,
+        )>()
+        .iter(app.world())
+        .find(|(t, ..)| t.0.ends_with("z|"))
+        .map(|(t, n, g, c)| (t.0.clone(), n.size, g.translation, c.clip))
+        .expect("the text area's text, clipped");
+    assert_eq!(text.lines().count(), 13);
+    // The text is clipped to the text area, and scrolled so that its last
+    // line, where the cursor is, is at the bottom of it.
+    assert_eq!(clip, Rect::new(0.0, 0.0, 200.0, 100.0));
+    assert!(node.y > 100.0);
+    assert_eq!(at.y + node.y / 2.0, 100.0);
 }

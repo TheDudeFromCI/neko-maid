@@ -205,21 +205,26 @@ pub(crate) fn drag_scroll(
     }
 }
 
-/// The scrollbars drawn in the gutter that `scrollbar-width` reserves.
+/// The scrollbars of a scroll container, drawn in the padding that
+/// `scrollbar-width` adds along the edges that scroll.
 #[derive(Component, Debug, Default)]
 pub(crate) struct NekoScrollbars {
     /// The track of each axis, `[x, y]`. The thumb is the track's child.
     pub tracks: [Option<(Entity, Entity)>; 2],
+    /// The width of the scrollbars, in logical pixels.
+    pub width: f32,
+}
+
+impl NekoScrollbars {
+    /// Which axes have a scrollbar.
+    fn axes(&self) -> [bool; 2] {
+        [self.tracks[0].is_some(), self.tracks[1].is_some()]
+    }
 }
 
 /// A track or thumb of a scrollbar.
 #[derive(Component, Debug)]
 pub(crate) struct ScrollbarPart;
-
-/// The width of the scrollbar gutter, in logical pixels.
-fn gutter(node: &Node) -> f32 {
-    node.scrollbar_width.max(0.0)
-}
 
 /// The geometry of a scrollbar along one axis, in logical pixels.
 #[derive(Debug, Clone, Copy)]
@@ -234,26 +239,25 @@ struct BarGeometry {
     max: f32,
 }
 
-/// Computes the scrollbar of one axis of a scroll container.
-fn bar_geometry(computed: &ComputedNode, scroll: Vec2, axis: usize, width: f32) -> BarGeometry {
+/// Computes the scrollbar of one axis of a scroll container. `bars` says
+/// which axes have one: a track is shortened by the other axis' bar, which
+/// takes the corner.
+fn bar_geometry(
+    computed: &ComputedNode,
+    scroll: Vec2,
+    axis: usize,
+    width: f32,
+    bars: [bool; 2],
+) -> BarGeometry {
     let s = computed.inverse_scale_factor;
-    let size = computed.size * s;
-    let content = computed.content_size * s;
     let border = computed.border;
     let borders = Vec2::new(border.left + border.right, border.top + border.bottom) * s;
-    let gutters = computed.scrollbar_size * s;
-    // The visible part of the content, and the track along it.
-    let view = size - borders - gutters;
-    // `scrollbar_size` is the space each bar takes: the vertical bar's
-    // width in `x`, and the horizontal bar's height in `y`. A track is only
-    // shortened by the other bar.
-    let track = (size - borders)[axis] - gutters[axis];
+    // The padding box, which is what shows the content.
+    let view = computed.size * s - borders;
+    let other = if bars[1 - axis] { width } else { 0.0 };
+    let track = (view[axis] - other).max(0.0);
     let max = max_scroll(computed)[axis];
-    let ratio = if content[axis] > 0.0 {
-        (view[axis] / content[axis]).min(1.0)
-    } else {
-        1.0
-    };
+    let ratio = view[axis] / (view[axis] + max).max(1.0);
     let thumb = (track * ratio).max((width * 2.0).min(track));
     let offset = if max > 0.0 {
         (track - thumb) * (scroll[axis] / max).clamp(0.0, 1.0)
@@ -289,7 +293,12 @@ pub(crate) fn scrollbars(
     trees: Query<&NekoUITree>,
 ) {
     for (entity, el, node, computed, scroll, bars) in &panes {
-        let width = gutter(node);
+        let runtime = trees.get(el.tree).ok().and_then(|t| t.runtime.as_ref());
+        let width = runtime
+            .and_then(|rt| rt.resolve(el.id, props::SCROLLBAR_WIDTH))
+            .and_then(Value::as_f32)
+            .unwrap_or(0.0)
+            .max(0.0);
         let axes = scroll_axes(node);
         let want = [axes.x && width > 0.0, axes.y && width > 0.0];
         if !want[0] && !want[1] {
@@ -332,15 +341,28 @@ pub(crate) fn scrollbars(
                 *t = Some((track, thumb));
             }
             // Placed on the next frame, once the parts exist.
-            commands.entity(entity).insert(NekoScrollbars { tracks });
+            commands
+                .entity(entity)
+                .insert(NekoScrollbars { tracks, width });
             continue;
         };
+        // Bars added or removed, such as by changing `overflow`.
+        if bars.axes() != want {
+            for (track, _) in bars.tracks.iter().flatten() {
+                commands.entity(*track).try_despawn();
+            }
+            commands.entity(entity).remove::<NekoScrollbars>();
+            continue;
+        }
+        if bars.width != width {
+            commands.entity(entity).insert(NekoScrollbars {
+                tracks: bars.tracks,
+                width,
+            });
+        }
 
         let resolve = |p| {
-            trees
-                .get(el.tree)
-                .ok()
-                .and_then(|t| t.runtime.as_ref())
+            runtime
                 .and_then(|rt| rt.resolve(el.id, p))
                 .and_then(Value::as_color)
         };
@@ -356,7 +378,7 @@ pub(crate) fn scrollbars(
             let Some((track, thumb)) = bars.tracks[axis] else {
                 continue;
             };
-            let g = bar_geometry(computed, scroll.0, axis, width);
+            let g = bar_geometry(computed, scroll.0, axis, width, want);
             let radius = BorderRadius::all(Val::Px(width / 2.0));
             if let Ok((mut n, mut bg, mut r)) = parts.get_mut(track) {
                 // Children move with the scroll position, so the track is
@@ -422,7 +444,7 @@ pub(crate) struct ThumbDrag {
 pub(crate) fn scrollbar_drag(
     mouse: Option<Res<ButtonInput<MouseButton>>>,
     mut drag: Local<Option<ThumbDrag>>,
-    mut panes: Query<(&ComputedNode, &Node, &NekoScrollbars, &mut ScrollPosition)>,
+    mut panes: Query<(&ComputedNode, &NekoScrollbars, &mut ScrollPosition)>,
     cursors: Query<&RelativeCursorPosition, With<ScrollbarPart>>,
     mut state: ResMut<ScrollDragState>,
     pane_entities: Query<(Entity, &NekoScrollbars)>,
@@ -450,13 +472,13 @@ pub(crate) fn scrollbar_drag(
                 let Some(pos) = along(cursor, axis) else {
                     continue;
                 };
-                let Ok((computed, node, _, mut scroll)) = panes.get_mut(pane) else {
+                let Ok((computed, bars, mut scroll)) = panes.get_mut(pane) else {
                     continue;
                 };
                 let on_thumb = cursors.get(thumb).is_ok_and(|c| c.cursor_over);
                 if !on_thumb {
                     // Pressing the track moves the thumb's center there.
-                    let g = bar_geometry(computed, scroll.0, axis, gutter(node));
+                    let g = bar_geometry(computed, scroll.0, axis, bars.width, bars.axes());
                     let free = g.track - g.thumb;
                     if free > 0.0 {
                         let t = ((pos + 0.5) * g.track - g.thumb / 2.0) / free;
@@ -482,7 +504,7 @@ pub(crate) fn scrollbar_drag(
     let Some(d) = drag.as_ref() else {
         return;
     };
-    let Ok((computed, node, bars, mut scroll)) = panes.get_mut(d.pane) else {
+    let Ok((computed, bars, mut scroll)) = panes.get_mut(d.pane) else {
         *drag = None;
         return;
     };
@@ -492,7 +514,7 @@ pub(crate) fn scrollbar_drag(
     let Some(pos) = cursors.get(track).ok().and_then(|c| along(c, d.axis)) else {
         return;
     };
-    let g = bar_geometry(computed, scroll.0, d.axis, gutter(node));
+    let g = bar_geometry(computed, scroll.0, d.axis, bars.width, bars.axes());
     let free = g.track - g.thumb;
     if free <= 0.0 {
         return;
@@ -501,5 +523,83 @@ pub(crate) fn scrollbar_drag(
     let new = (d.start_scroll + moved).clamp(0.0, g.max);
     if scroll.0[d.axis] != new {
         scroll.0[d.axis] = new;
+    }
+}
+
+/// The content size a scroll container with `scroll-follow` had last frame.
+#[derive(Component, Debug, Default)]
+pub(crate) struct ScrollFollow {
+    /// The content size, in logical pixels.
+    content: Vec2,
+}
+
+/// Scrolls elements with `scroll-follow` to the top, bottom, left or right
+/// when their content grows, such as when a line is added to a log.
+#[allow(clippy::type_complexity)]
+pub(crate) fn follow_content(
+    mut commands: Commands,
+    mut panes: Query<(
+        Entity,
+        &NekoElement,
+        &Node,
+        &ComputedNode,
+        &mut ScrollPosition,
+        Option<&mut ScrollFollow>,
+    )>,
+    trees: Query<&NekoUITree>,
+) {
+    for (entity, el, node, computed, mut scroll, follow) in &mut panes {
+        if !scroll_axes(node).any() {
+            continue;
+        }
+        let runtime = trees.get(el.tree).ok().and_then(|t| t.runtime.as_ref());
+        // A text area keeps the end of its text, where the cursor is, in view.
+        let text_area = runtime.is_some_and(|rt| {
+            rt.elems
+                .get(el.id)
+                .is_some_and(|e| e.native == crate::compile::props::NativeKind::TextInput)
+                && rt
+                    .resolve(el.id, props::MULTILINE)
+                    .is_some_and(Value::truthy)
+        });
+        let Some(edge) = runtime
+            .and_then(|rt| rt.resolve(el.id, props::SCROLL_FOLLOW))
+            .and_then(Value::as_str)
+            .or(text_area.then_some("bottom"))
+        else {
+            if follow.is_some() {
+                commands.entity(entity).remove::<ScrollFollow>();
+            }
+            continue;
+        };
+        let (axis, to_end) = match edge {
+            "top" => (1, false),
+            "bottom" => (1, true),
+            "left" => (0, false),
+            "right" => (0, true),
+            "none" => continue,
+            other => {
+                warn_once!(
+                    "NekoMaid: unknown scroll-follow `{other}`; expected top, bottom, left, right or none"
+                );
+                continue;
+            }
+        };
+        let content = computed.content_size * computed.inverse_scale_factor;
+        let Some(mut follow) = follow else {
+            // Starts at the edge, as if all of the content was just added.
+            commands.entity(entity).insert(ScrollFollow::default());
+            continue;
+        };
+        if content[axis] > follow.content[axis] {
+            let max = max_scroll(computed)[axis];
+            let target = if to_end { max } else { 0.0 };
+            if scroll.0[axis] != target {
+                scroll.0[axis] = target;
+            }
+        }
+        if follow.content != content {
+            follow.content = content;
+        }
     }
 }

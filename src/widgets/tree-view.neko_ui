@@ -19,12 +19,14 @@
 // it.
 //
 // Style it with `div +neko-tree-view`, `button +neko-tree-item` (and
-// `+neko-tree-branch`, `+neko-open`), `p +neko-tree-text` and
-// `div +neko-tree-children`.
+// `+neko-tree-branch`, `+neko-open`), `p +neko-tree-text`,
+// `div +neko-tree-children`, and the arrow, `div +neko-tree-chevron`, drawn
+// with its right and bottom borders.
 
 style div +neko-tree-view { flex-direction: column; }
 
 style button +neko-tree-item {
+  align-items: center;
   column-gap: 6px;
   padding-top: 2px;
   padding-bottom: 2px;
@@ -35,7 +37,30 @@ style button +neko-tree-item {
 style button +neko-tree-item +hover { background-color: #ffffff22; }
 
 style p +neko-tree-text { color: #ffffff; }
-style p +neko-tree-arrow { color: #ffffff; width: 12px; }
+style div +neko-tree-arrow {
+  width: 12px;
+  height: 12px;
+  justify-content: center;
+  align-items: center;
+  align-self: center;
+}
+
+style div +neko-tree-chevron {
+  width: 5px;
+  height: 5px;
+  border-thickness-right: 2px;
+  border-thickness-bottom: 2px;
+  border-color: #ffffff;
+}
+
+animation neko-tree-turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
 
 style div +neko-tree-children {
   flex-direction: column;
@@ -65,9 +90,15 @@ def tree-view {
         set expanded = $branch and not $expanded;
         emit { name: $name, value: default($item.value, $item.label) };
       }
-      with p {
+      // An arrow drawn from two borders, so that it does not depend on the
+      // font. It turns to point down while the branch is open.
+      with div {
         class neko-tree-arrow;
-        text: if not $branch then "" else if $expanded then "▾" else "▸";
+        with div if $branch {
+          class neko-tree-chevron;
+          rotation: if $expanded then 45 else -45 target;
+          on target-changed(rotation) { play neko-tree-turn continue; }
+        }
       }
       with p { class neko-tree-text; text: $item.label; }
     }

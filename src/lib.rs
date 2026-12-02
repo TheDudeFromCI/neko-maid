@@ -66,6 +66,7 @@ impl Plugin for NekoMaidPlugin {
                     render::update_trees,
                     render::apply_props,
                     render::scroll::scrollbars,
+                    render::scroll::follow_content,
                 )
                     .chain()
                     .in_set(NekoMaidSystems),

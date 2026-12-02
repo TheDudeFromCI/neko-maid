@@ -10,6 +10,9 @@
 //   // Both ways, and draggable like on a touch screen.
 //   with scroll-pane { horizontal: true; drag: true; width: 400px; height: 300px; }
 //
+//   // A chat that shows the newest message whenever one arrives.
+//   with scroll-pane { follow: bottom; height: 300px; /* ... */ }
+//
 // The content scrolls with the mouse wheel (hold Shift to scroll sideways),
 // by dragging the scrollbars, and, with `drag: true`, by dragging the content.
 // Give it an `id` to keep the scroll position when the UI is rebuilt.
@@ -34,12 +37,17 @@ def scroll-pane {
   input horizontal = false;
   // Whether dragging the content scrolls it.
   input drag = false;
+  // Scrolls to this edge when content is added: `bottom` for a log or chat
+  // whose new lines come last, `top` for a list whose newest items come
+  // first, or `null` to stay where the user scrolled.
+  input follow = null;
 
   layout div {
     class neko-scroll-pane;
     overflow-x: if $horizontal then "scroll" else "clip";
     overflow-y: if $vertical then "scroll" else "clip";
     drag-scroll: $drag;
+    scroll-follow: $follow;
     output;
   }
 }

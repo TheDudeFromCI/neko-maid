@@ -20,8 +20,19 @@ var inventory = {
     { label: "Weapons", children: [
       { label: "Sword" },
       { label: "Bow", children: [{ label: "Arrows x20", value: "arrows" }] },
+      { label: "Staff" },
+    ] },
+    { label: "Armor", children: [
+      { label: "Helmet" },
+      { label: "Chainmail" },
+      { label: "Boots" },
     ] },
     { label: "Potions", children: [{ label: "Healing" }, { label: "Mana" }] },
+    { label: "Materials", children: [
+      { label: "Iron ore x4" },
+      { label: "Leather x2" },
+      { label: "Feathers x9" },
+    ] },
     { label: "Gold: 120" },
   ],
 };
@@ -145,8 +156,9 @@ layout div {
   with div {
     class panel;
     with p { class title; text: "Scroll panes"; }
-    with p { text: "Mouse wheel:"; }
+    with p { text: "Follows new lines:"; }
     with scroll-pane {
+      follow: bottom;
       width: 260px;
       height: 180px;
       padding: 6px;
@@ -161,7 +173,6 @@ layout div {
       padding: 6px;
       background-color: #1b1b22;
       with tree-view { name: "inventory"; item: $inventory; open: true; }
-      with tree-view { name: "inventory"; item: $inventory; }
     }
   }
 }
