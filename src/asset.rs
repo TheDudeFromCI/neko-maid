@@ -17,7 +17,15 @@ use crate::value::Value;
 pub const BUILTIN_PREFIX: &str = "neko://";
 
 /// The names of the widget files that come with NekoMaid.
-pub const BUILTIN_WIDGETS: &[&str] = &["progress-bar", "loading-spinner", "tooltip"];
+pub const BUILTIN_WIDGETS: &[&str] = &[
+    "progress-bar",
+    "loading-spinner",
+    "tooltip",
+    "number-spinner",
+    "selector",
+    "dropdown",
+    "tree-view",
+];
 
 /// A compiled NekoMaid UI file.
 ///

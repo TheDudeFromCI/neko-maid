@@ -102,13 +102,15 @@ cargo run --example widgets
 - Layouts, nested elements and global style guides with class selectors.
 - Global variables set from the engine, plus local variables and
   expressions with lists, dicts, math, conditions and builtin functions.
-- Reusable widgets with inputs and named outputs.
+- Reusable widgets with inputs, named outputs, and `state` that the
+  widget's own `on` blocks can change with `set`.
 - `if` conditions and `for` loops on elements, conditional classes and
   conditional styles.
 - Native widgets: `div`, `p`, `span`, `img`, `button`, `slider`,
   `text-input` (single line or `multiline`) and `checkbox`.
-- Built-in widgets, ready to import: `progress-bar`, `loading-spinner` and
-  `tooltip` (`import "neko://progress-bar";`).
+- Built-in widgets, ready to import: `progress-bar`, `loading-spinner`,
+  `tooltip`, `number-spinner`, `selector`, `dropdown` and `tree-view`
+  (`import "neko://dropdown";`).
 - Widgets can use themselves, to draw nested data of any depth.
 - Scroll panes, scrolled by mouse wheel and, with `drag-scroll: true`, by
   dragging.
@@ -150,8 +152,7 @@ cargo run --example widgets
 
 #### Secondary Goals
 
-- [ ] Widget-local state, for widgets that remember things on their own
-  (needed by the dropdown, selector, number spinner and tree view below)
+- [x] Widget state (`state` and `set`)
 
 #### Widgets
 
@@ -163,10 +164,10 @@ cargo run --example widgets
 - [x] Progress Bar (built-in)
 - [x] Loading Spinner (built-in)
 - [x] Tooltips (built-in)
-- [ ] Dropdown Menu (built-in)
-- [ ] Selector (built-in)
-- [ ] Number Spinner (built-in)
-- [ ] Tree View (built-in)
+- [x] Dropdown Menu (built-in)
+- [x] Selector (built-in)
+- [x] Number Spinner (built-in)
+- [x] Tree View (built-in)
 - [ ] 3D Element View
 - [ ] File Selector (an optional Rust feature, with a matching widget)
 

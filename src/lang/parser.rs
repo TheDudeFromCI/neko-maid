@@ -189,10 +189,12 @@ impl Parser {
                         self.next();
                         items.push(Item::Local(self.var_decl()?));
                     }
-                    "input" => {
+                    "input" | "state" => {
                         return Err(NekoError::new(
                             span,
-                            "`input` variables can only be declared at the top of a `def` block",
+                            format!(
+                                "`{word}` variables can only be declared at the top of a `def` block"
+                            ),
                         ));
                     }
                     _ => {
@@ -300,6 +302,7 @@ impl Parser {
             "with" | "layout" => Ok(BodyItem::Child(self.layout_node(span)?)),
             "local" => Ok(BodyItem::Local(self.var_decl()?)),
             "input" => Ok(BodyItem::Input(self.var_decl()?)),
+            "state" => Ok(BodyItem::State(self.var_decl()?)),
             "var" => Ok(BodyItem::Var(self.var_decl()?)),
             "class" => {
                 let name = self.ident("a class name")?;
@@ -388,8 +391,22 @@ impl Parser {
                 let emit = self.emit_action(aspan)?;
                 self.expect(&Tok::Semi)?;
                 actions.push(Action::Emit(emit));
+            } else if self.eat_word("set") {
+                let name = self.ident("the name of a `state`")?;
+                if matches!(self.peek(), Tok::Colon) {
+                    return Err(NekoError::new(
+                        self.span(),
+                        "states are set with `=`, not `:`",
+                    ));
+                }
+                self.expect(&Tok::Eq)?;
+                let value = self.expr()?;
+                self.expect(&Tok::Semi)?;
+                actions.push(Action::SetState(name, value));
             } else {
-                return Err(self.error_expected("`play`, `emit`, a property assignment or `}`"));
+                return Err(
+                    self.error_expected("`play`, `emit`, `set`, a property assignment or `}`")
+                );
             }
         }
 

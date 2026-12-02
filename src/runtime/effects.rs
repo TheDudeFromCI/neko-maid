@@ -120,6 +120,23 @@ impl Runtime {
                     }
                     self.mark_prop_dirty(elem, *p);
                 }
+                ActionTpl::SetState(r, src) => {
+                    let v = self.eval_in(src, t.frame, argb);
+                    let Some(cell) = self.lookup(t.frame, r.frame, r.slot) else {
+                        continue;
+                    };
+                    if self.cells.get(cell).is_some_and(|c| c.value == v) {
+                        continue;
+                    }
+                    self.state_sets += 1;
+                    if self.state_sets > MAX_STATE_SETS {
+                        self.report(format!(
+                            "more than {MAX_STATE_SETS} `set`s in one frame; is an `on` block setting a state that triggers it again?"
+                        ));
+                        continue;
+                    }
+                    self.set_source(cell, v);
+                }
                 ActionTpl::Play(play) => self.start_play(elem, play, t.frame, argb),
                 ActionTpl::Emit(src, cond) => {
                     self.emit_from(entity, src, cond.as_ref(), t.frame, argb);

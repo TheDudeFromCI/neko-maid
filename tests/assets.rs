@@ -189,3 +189,150 @@ fn builtin_tooltips_show_on_hover() {
         Some(&Visibility::Hidden)
     );
 }
+
+#[test]
+fn builtin_widget_files_compile() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/widgets");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter_map(|n| n.strip_suffix(".neko_ui").map(str::to_string))
+        .collect();
+    files.sort();
+    let mut listed: Vec<String> = neko_maid::asset::BUILTIN_WIDGETS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    listed.sort();
+    assert_eq!(
+        files, listed,
+        "BUILTIN_WIDGETS must list every file in src/widgets"
+    );
+    for name in files {
+        let src = std::fs::read_to_string(dir.join(format!("{name}.neko_ui"))).unwrap();
+        if let Err(e) = NekoMaidUI::from_source(&src) {
+            panic!("{name}: {e:?}");
+        }
+    }
+}
+
+/// Loads `assets/widgets.neko_ui` and waits for it to build.
+fn widgets_app() -> App {
+    let mut app = App::new();
+    app.add_plugins((MinimalPlugins, AssetPlugin::default(), NekoMaidPlugin));
+    app.init_asset::<Font>();
+    let server = app.world().resource::<AssetServer>().clone();
+    let tree = app
+        .world_mut()
+        .spawn(NekoUITree::new(server.load("widgets.neko_ui")))
+        .id();
+    let start = Instant::now();
+    while !app.world().get::<NekoUITree>(tree).unwrap().is_loaded() {
+        assert!(start.elapsed() < Duration::from_secs(20), "timed out");
+        app.update();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.update();
+    app
+}
+
+fn has_text(app: &mut App, text: &str) -> bool {
+    app.world_mut()
+        .query::<&Text>()
+        .iter(app.world())
+        .any(|t| t.0 == text)
+}
+
+/// Presses and releases the button that contains the given text.
+fn click(app: &mut App, text: &str) {
+    let label = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, t)| t.0 == text)
+        .map(|(e, _)| e)
+        .unwrap_or_else(|| panic!("no text `{text}`"));
+    let mut e = label;
+    while app.world().get::<Interaction>(e).is_none() {
+        e = app.world().get::<ChildOf>(e).unwrap().parent();
+    }
+    for state in [
+        Interaction::Pressed,
+        Interaction::Hovered,
+        Interaction::None,
+    ] {
+        // Pressing may remove the button, like an option of a dropdown.
+        if let Some(mut i) = app.world_mut().get_mut::<Interaction>(e) {
+            *i = state;
+        }
+        app.update();
+    }
+}
+
+fn events(app: &mut App) -> Vec<String> {
+    app.world_mut()
+        .resource_mut::<bevy::ecs::message::Messages<NekoEvent>>()
+        .drain()
+        .map(|e| e.value.to_string())
+        .collect()
+}
+
+#[test]
+fn builtin_stateful_widgets_work() {
+    let mut app = widgets_app();
+    events(&mut app);
+
+    // Number spinner: 2, limited to 1..=8.
+    assert!(has_text(&mut app, "2"));
+    click(&mut app, "+");
+    assert!(has_text(&mut app, "3"));
+    click(&mut app, "-");
+    click(&mut app, "-");
+    click(&mut app, "-");
+    assert!(has_text(&mut app, "1"));
+    assert_eq!(events(&mut app).len(), 3, "the limit does not emit");
+
+    // Selector.
+    click(&mut app, "Hard!");
+    let ev = events(&mut app);
+    assert_eq!(ev.len(), 1);
+    assert!(
+        ev[0].contains("difficulty") && ev[0].contains("hard"),
+        "{ev:?}"
+    );
+
+    // Dropdown: closed until clicked.
+    assert!(!has_text(&mut app, "2560x1440"));
+    click(&mut app, "1920x1080 (recommended)");
+    assert!(has_text(&mut app, "2560x1440"));
+    click(&mut app, "2560x1440");
+    let ev = events(&mut app);
+    assert!(
+        ev[0].contains("resolution") && ev[0].contains("2560x1440"),
+        "{ev:?}"
+    );
+    // Closed again, showing the choice.
+    assert!(!has_text(&mut app, "1280x720"));
+    assert!(has_text(&mut app, "2560x1440"));
+
+    // Tree view: the first tree starts open, its branches closed.
+    assert!(has_text(&mut app, "Weapons"));
+    assert!(!has_text(&mut app, "Sword"));
+    let count = |app: &mut App, s: &str| {
+        app.world_mut()
+            .query::<&Text>()
+            .iter(app.world())
+            .filter(|t| t.0 == s)
+            .count()
+    };
+    click(&mut app, "Weapons");
+    assert_eq!(count(&mut app, "Sword"), 1);
+    click(&mut app, "Bow");
+    assert!(has_text(&mut app, "Arrows x20"));
+    events(&mut app);
+    click(&mut app, "Arrows x20");
+    let ev = events(&mut app);
+    assert!(ev[0].contains("arrows"), "{ev:?}");
+    click(&mut app, "Weapons");
+    assert_eq!(count(&mut app, "Sword"), 0);
+}

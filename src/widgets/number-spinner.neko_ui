@@ -1,0 +1,86 @@
+// A number with buttons to make it smaller and larger.
+//
+//   import "neko://number-spinner";
+//
+//   with number-spinner { name: "players"; start: 2; min: 1; max: 8; }
+//
+// When the number changes, emits `{ name: <name>, value: <number> }`. Give it
+// an `id` to keep the number when the UI is rebuilt.
+//
+// Style it with `div +neko-number-spinner`, `button +neko-number-spinner-button`
+// and `p +neko-number-spinner-value`.
+
+style div +neko-number-spinner {
+  align-items: center;
+  column-gap: 4px;
+}
+
+style button +neko-number-spinner-button {
+  width: 28px;
+  height: 28px;
+  justify-content: center;
+  align-items: center;
+  border-radius: 4px;
+  background-color: #444455;
+}
+style button +neko-number-spinner-button +hover { background-color: #555566; }
+style button +neko-number-spinner-button +down { background-color: #333344; }
+style button +neko-number-spinner-button +disabled { opacity: 0.4; }
+
+style p +neko-number-spinner-value {
+  min-width: 40px;
+  justify: center;
+  color: #ffffff;
+}
+
+style p +neko-number-spinner-sign { color: #ffffff; }
+
+def number-spinner {
+  // The name sent with the events.
+  input name = null;
+  // The number to start at.
+  input start = 0;
+  // The smallest and largest numbers. `null` for no limit.
+  input min = null;
+  input max = null;
+  // How much the buttons change the number.
+  input step = 1;
+  // The number of decimals to show.
+  input decimals = 0;
+
+  state count = $start;
+
+  layout div {
+    class neko-number-spinner;
+    local at-min = $min != null and $count <= $min;
+    local at-max = $max != null and $count >= $max;
+
+    with button {
+      class neko-number-spinner-button;
+      disabled: $at-min;
+      on class-added(down) {
+        // Rounded, so steps like 0.1 do not drift.
+        set count = round(($count - $step) * 1000000) / 1000000;
+        set count = if $min != null then max($count, $min) else $count;
+        emit { name: $name, value: $count };
+      }
+      with p { class neko-number-spinner-sign; text: "-"; }
+    }
+
+    with p {
+      class neko-number-spinner-value;
+      text: fixed($count, $decimals);
+    }
+
+    with button {
+      class neko-number-spinner-button;
+      disabled: $at-max;
+      on class-added(down) {
+        set count = round(($count + $step) * 1000000) / 1000000;
+        set count = if $max != null then min($count, $max) else $count;
+        emit { name: $name, value: $count };
+      }
+      with p { class neko-number-spinner-sign; text: "+"; }
+    }
+  }
+}

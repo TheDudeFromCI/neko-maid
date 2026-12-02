@@ -394,8 +394,14 @@ impl Runtime {
                     SmallVec::from_elem(Id::NULL, wt.inputs.len());
                 let global = self.global_frame;
                 let wframe = self.create_frame(wt.frame, Some(global), &mut |rt, sd, frame| {
-                    let SlotDef::Input(i) = sd else {
-                        return Id::NULL;
+                    let i = match sd {
+                        SlotDef::Input(i) => i,
+                        // Evaluated once. Afterwards, only `set` changes it.
+                        SlotDef::State(src) => {
+                            let v = rt.eval_in(src, frame, None);
+                            return rt.new_source(v);
+                        }
+                        _ => return Id::NULL,
                     };
                     let i = *i as usize;
                     let default = rt.bind(&wt.inputs[i].1, frame);
@@ -433,9 +439,15 @@ impl Runtime {
                     input_cells[i] = cell;
                     cell
                 });
+                let states = wt
+                    .states
+                    .iter()
+                    .map(|(_, slot)| self.frames[wframe].slots[*slot as usize])
+                    .collect();
                 fwd.levels.push(Level {
                     widget: w,
                     inputs: input_cells,
+                    states,
                 });
 
                 let depth = ctx.inst.map_or(0, |i| self.insts[i].depth) + 1;

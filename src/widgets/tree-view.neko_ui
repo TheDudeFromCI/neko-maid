@@ -1,0 +1,83 @@
+// A tree of items whose branches open and close. It uses itself for every
+// child item.
+//
+//   import "neko://tree-view";
+//
+//   var inventory = {
+//     label: "Inventory",
+//     children: [
+//       { label: "Weapons", children: [{ label: "Sword" }, { label: "Bow" }] },
+//       { label: "Potions", value: "potions" },
+//     ],
+//   };
+//
+//   with tree-view { name: "inventory"; item: $inventory; open: true; }
+//
+// An item is a dict with a `label`, an optional `value` and optional
+// `children`. Pressing an item emits `{ name: <name>, value: <value> }`, with
+// the item's label if it has no value. Pressing a branch also opens or closes
+// it.
+//
+// Style it with `div +neko-tree-view`, `button +neko-tree-item` (and
+// `+neko-tree-branch`, `+neko-open`), `p +neko-tree-text` and
+// `div +neko-tree-children`.
+
+style div +neko-tree-view { flex-direction: column; }
+
+style button +neko-tree-item {
+  column-gap: 6px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 4px;
+  padding-right: 4px;
+  border-radius: 3px;
+}
+style button +neko-tree-item +hover { background-color: #ffffff22; }
+
+style p +neko-tree-text { color: #ffffff; }
+style p +neko-tree-arrow { color: #ffffff; width: 12px; }
+
+style div +neko-tree-children {
+  flex-direction: column;
+  padding-left: 16px;
+}
+
+def tree-view {
+  // The name sent with the events.
+  input name = null;
+  // The root item.
+  input item = {};
+  // Whether this item starts open. Its children start closed.
+  input open = false;
+
+  state expanded = $open;
+
+  layout div {
+    class neko-tree-view;
+    local children = default($item.children, []);
+    local branch = len($children) > 0;
+
+    with button {
+      class neko-tree-item;
+      class neko-tree-branch if $branch;
+      class neko-open if $expanded;
+      on class-added(down) {
+        set expanded = $branch and not $expanded;
+        emit { name: $name, value: default($item.value, $item.label) };
+      }
+      with p {
+        class neko-tree-arrow;
+        text: if not $branch then "" else if $expanded then "▾" else "▸";
+      }
+      with p { class neko-tree-text; text: $item.label; }
+    }
+
+    with div if $branch and $expanded {
+      class neko-tree-children;
+      with tree-view for local child of $children {
+        name: $name;
+        item: $child;
+      }
+    }
+  }
+}

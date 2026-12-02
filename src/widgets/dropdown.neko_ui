@@ -1,0 +1,120 @@
+// A button that opens a list of options to choose from.
+//
+//   import "neko://dropdown";
+//
+//   with dropdown {
+//     name: "resolution";
+//     options: ["1280x720", "1920x1080", "2560x1440"];
+//     start: "1920x1080";
+//     labels: { "1920x1080": "1080p" };   // optional
+//   }
+//
+// When an option is chosen, emits `{ name: <name>, value: <option> }`. Clicking
+// the button again closes the list without choosing. Give it an `id` to keep
+// the choice when the UI is rebuilt.
+//
+// The list is drawn over the elements after the dropdown in the same parent.
+// Elements outside of that parent that come later may still be drawn over it.
+//
+// Style it with `div +neko-dropdown` (and `+neko-open`),
+// `button +neko-dropdown-button`, `div +neko-dropdown-list`,
+// `button +neko-dropdown-option` (and `+neko-selected`) and the `p`s inside
+// them, `p +neko-dropdown-text`.
+
+style div +neko-dropdown {
+  flex-direction: column;
+  min-width: 160px;
+}
+style div +neko-dropdown +neko-open { z-index: 100; }
+
+style button +neko-dropdown-button {
+  justify-content: space-between;
+  align-items: center;
+  column-gap: 8px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 10px;
+  padding-right: 10px;
+  border-radius: 4px;
+  background-color: #333344;
+}
+style button +neko-dropdown-button +hover { background-color: #444455; }
+
+style div +neko-dropdown-list {
+  position: absolute;
+  top: 100%;
+  left: 0px;
+  right: 0px;
+  margin-top: 2px;
+  flex-direction: column;
+  padding: 2px;
+  border-radius: 4px;
+  background-color: #222230;
+}
+
+style button +neko-dropdown-option {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 10px;
+  padding-right: 10px;
+  border-radius: 3px;
+}
+style button +neko-dropdown-option +hover { background-color: #444455; }
+style button +neko-dropdown-option +neko-selected { background-color: #4477ff; }
+
+style p +neko-dropdown-text { color: #ffffff; }
+
+def dropdown {
+  // The name sent with the events.
+  input name = null;
+  // The values to choose from.
+  input options = [];
+  // The value chosen at the start, or `null` for none.
+  input start = null;
+  // The text shown for each value, by value. Values without one show
+  // themselves.
+  input labels = {};
+  // The text shown while nothing is chosen.
+  input placeholder = "Choose...";
+
+  state selected = $start;
+  state open = false;
+
+  layout div {
+    class neko-dropdown;
+    class neko-open if $open;
+
+    with button {
+      class neko-dropdown-button;
+      on class-added(down) { set open = not $open; }
+      with p {
+        class neko-dropdown-text;
+        text: if $selected == null then $placeholder
+              else default($labels[str($selected)], $selected);
+      }
+      with p {
+        class neko-dropdown-text;
+        text: if $open then "▴" else "▾";
+      }
+    }
+
+    with div if $open {
+      class neko-dropdown-list;
+
+      with button for local option of $options {
+        class neko-dropdown-option;
+        class neko-selected if $option == $selected;
+        on class-added(down) {
+          // Emitted first, as `set` changes `$selected` right away.
+          emit { name: $name, value: $option } if $option != $selected;
+          set open = false;
+          set selected = $option;
+        }
+        with p {
+          class neko-dropdown-text;
+          text: default($labels[str($option)], $option);
+        }
+      }
+    }
+  }
+}

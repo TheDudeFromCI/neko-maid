@@ -505,3 +505,20 @@ fn element_ids() {
     )
     .unwrap();
 }
+
+#[test]
+fn widget_state_errors() {
+    assert!(err("layout div { state a = 1; }").contains("top of a `def`"));
+    assert!(err("def w { input a = 1; state a = 2; layout div; }").contains("already defined"));
+    assert!(err("def w { state a = $a; layout div; }").contains("depends on itself"));
+    // `set` only changes states.
+    assert!(
+        err("var g = 1; def w { layout div { on load { set g = 2; } } }").contains("not a `state`")
+    );
+    assert!(err("layout div { on load { set g = 2; } }").contains("not a `state`"));
+    // Children given to a widget cannot reach its states.
+    assert!(
+        err("def w { state s = 1; layout div { output; } } layout w { with div { on load { set s = 2; } } }")
+            .contains("not a `state`")
+    );
+}

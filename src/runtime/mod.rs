@@ -231,6 +231,8 @@ pub(crate) struct Level {
     pub widget: u32,
     /// The input cells.
     pub inputs: SmallVec<[Id; 4]>,
+    /// The state cells, in the order of the widget's states.
+    pub states: SmallVec<[Id; 2]>,
 }
 
 /// A bound trigger.
@@ -359,6 +361,9 @@ pub(crate) struct ElemState {
     pub overrides: Vec<(Arc<str>, Value, bool, bool)>,
     /// The shown values of properties whose value is marked `target`.
     pub held: Vec<(Arc<str>, Value)>,
+    /// The `state`s of the widgets the element is the root of, as
+    /// `(widget, state, value)`.
+    pub states: Vec<(Arc<str>, Arc<str>, Value)>,
 }
 
 /// A realized native element.
@@ -450,6 +455,10 @@ pub(crate) const MAX_PROPERTY_TRIGGERS: usize = 4096;
 /// eventually stops them.
 pub(crate) const MAX_WIDGET_DEPTH: u32 = 64;
 
+/// The maximum number of widget states changed by `set` per update, guarding
+/// against `on` blocks that keep setting a state that triggers them again.
+pub(crate) const MAX_STATE_SETS: usize = 4096;
+
 /// The live state of a NekoMaid UI tree.
 pub(crate) struct Runtime {
     /// The program.
@@ -506,6 +515,8 @@ pub(crate) struct Runtime {
     pub prop_checks: Vec<(Id, PropId)>,
     /// `property-changed` and `target-changed` triggers fired this update.
     pub prop_fires: usize,
+    /// Widget states changed by `set` this update.
+    pub state_sets: usize,
     /// Events for the engine.
     pub outgoing: Vec<OutgoingEvent>,
     /// Evaluation errors that were already reported.
@@ -565,6 +576,7 @@ impl Runtime {
             saved,
             prop_checks: Vec::new(),
             prop_fires: 0,
+            state_sets: 0,
             outgoing: Vec::new(),
             reported: HashSet::new(),
         };
@@ -929,6 +941,7 @@ impl Runtime {
     /// Advances animations and settles all pending changes.
     pub fn update(&mut self, dt: f32) {
         self.prop_fires = 0;
+        self.state_sets = 0;
         if !self.animating.is_empty() {
             self.tick_animations(dt);
         }
@@ -1026,6 +1039,17 @@ impl Runtime {
                 })
                 .collect(),
             held: e.held.iter().map(|(p, v)| (name(*p), v.clone())).collect(),
+            states: e
+                .levels
+                .iter()
+                .flat_map(|l| {
+                    let w = &self.program.widgets[l.widget as usize];
+                    w.states.iter().zip(&l.states).filter_map(|((s, _), c)| {
+                        let v = self.cells.get(*c)?.value.clone();
+                        Some((w.name.clone(), s.clone(), v))
+                    })
+                })
+                .collect(),
         }
     }
 
@@ -1061,6 +1085,19 @@ impl Runtime {
         }
         for p in marks {
             self.mark_prop_dirty(elem, p);
+        }
+        for (widget, name, v) in state.states {
+            let cell = self.elems[elem].levels.iter().find_map(|l| {
+                let w = &program.widgets[l.widget as usize];
+                if w.name != widget {
+                    return None;
+                }
+                let i = w.states.iter().position(|(s, _)| *s == name)?;
+                l.states.get(i).copied()
+            });
+            if let Some(cell) = cell {
+                self.set_source(cell, v);
+            }
         }
         if let Some(v) = state.value
             && let Some(cell) = self.elems[elem].intrinsic

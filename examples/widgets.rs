@@ -1,5 +1,5 @@
-//! The widgets that come with NekoMaid, scroll panes, multiline text inputs,
-//! and a widget that uses itself.
+//! The widgets that come with NekoMaid, scroll panes and multiline text
+//! inputs.
 
 use bevy::prelude::*;
 use neko_maid::prelude::*;
@@ -43,7 +43,10 @@ fn on_ui_event(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoU
         let Ok(mut tree) = trees.get_mut(event.tree) else {
             continue;
         };
-        if let Some(notes) = event.value.get("notes") {
+        // The built-in widgets send `{ name, value }`.
+        if let (Some(name), Some(value)) = (event.value.get("name"), event.value.get("value")) {
+            tree.set_var("last-choice", format!("{name}: {value}"));
+        } else if let Some(notes) = event.value.get("notes") {
             tree.set_var("notes", notes.clone());
         } else if event.value == Value::from("reset") {
             tree.set_var("progress", 0.0);

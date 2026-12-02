@@ -433,6 +433,56 @@ def outline-item {
 Widgets nested more than 64 levels deep are not created, and a warning is
 logged, so a widget that uses itself without stopping does not hang the game.
 
+### State
+
+Variables are read only, so on their own, the elements of a widget cannot
+remember anything. A `state` is a variable of a widget that `on` blocks inside
+the widget can change with `set`. It lets the elements of a widget act
+together, such as buttons that change a number shown next to them:
+
+```nekomaid
+def number-spinner {
+  input start = 0;
+  state count = $start;
+
+  layout div {
+    with button {
+      on class-added(down) { set count = $count - 1; }
+      with p { text: "-"; }
+    }
+    with p { text: $count; }
+    with button {
+      on class-added(down) { set count = $count + 1; }
+      with p { text: "+"; }
+    }
+  }
+}
+
+layout div {
+  with number-spinner { start: 5; }
+  with number-spinner;   // has its own count
+}
+```
+
+- States are declared at the top of a `def`, next to its inputs. Every use
+  of the widget has its own states.
+- The value after `=` is only the starting value. It is computed once, when
+  the widget is created, and later changes to it, such as to an input it
+  uses, do not reset the state.
+- `set` can only be used in `on` blocks inside the widget's `def`, and only
+  on the states of that widget. Children given to the widget from outside
+  cannot see or set them, just like its inputs and locals.
+- Anything that uses a state updates when it changes, including
+  `on changed($count)`. Actions after a `set` in the same `on` block see the
+  new value.
+- A widget used with an `id` keeps its states when it is removed and created
+  again, or when the UI is rebuilt.
+- More than 4096 `set`s in one frame, as when an `on changed` sets the state it
+  watches, stop with a warning.
+
+Use `emit` to tell the engine about changes, as the
+[built-in widgets](#built-in-widgets) do.
+
 ### Outputs
 
 A widget can define named outputs where the children given to it are placed.
@@ -608,6 +658,7 @@ on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
   play <animation> [for <time>] [at <speed>] [loop <count>] [continue] [and play ...] [then play ... | then emit ...];
   emit <value> [if <condition>];
+  set <state> = <value>;          // only inside a widget's `def`
 }
 ```
 
@@ -877,6 +928,7 @@ them with the `neko://` prefix:
 import "neko://progress-bar";
 import "neko://loading-spinner";
 import "neko://tooltip";
+import "neko://dropdown";
 
 layout div {
   with progress-bar { value: $loaded; }   // 0 to 1, slides to new values
@@ -884,6 +936,11 @@ layout div {
   with button {
     with p { text: "Save"; }
     with tooltip { text: "Saves the game."; }
+  }
+  with dropdown {
+    name: "resolution";
+    options: ["1280x720", "1920x1080"];
+    start: "1920x1080";
   }
 }
 ```
@@ -893,10 +950,22 @@ layout div {
 | `neko://progress-bar`     | `progress-bar`    | `value` (0 to 1), `color`. Children are drawn centered on top of the bar. |
 | `neko://loading-spinner`  | `loading-spinner` | `size`, `thickness`, `color`, `speed` (turns per second). |
 | `neko://tooltip`          | `tooltip`         | `text`. Shown while the pointer is over its parent, which must be a `button`, `slider`, `text-input` or `checkbox`. Add the `neko-tooltip-below` class to show it below the parent. Children are drawn below the text. |
+| `neko://number-spinner`   | `number-spinner`  | `name`, `start`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
+| `neko://selector`         | `selector`        | `name`, `options`, `start`, `labels`. A row of options, one of which is selected. |
+| `neko://dropdown`         | `dropdown`        | `name`, `options`, `start`, `labels`, `placeholder`. A button that opens a list of options. |
+| `neko://tree-view`        | `tree-view`       | `name`, `item`, `open`. Items are dicts with a `label`, an optional `value` and optional `children`; branches open and close when pressed. |
+
+The number spinner, selector, dropdown and tree view keep their value in a
+[state](#state), and emit `{ name: <name>, value: <value> }` when it changes
+(the tree view, when an item is pressed). `options` is a list of values, and
+`labels` an optional dict of the text to show for each value, by value.
+Give them an `id` to keep their value when the UI is rebuilt.
 
 Their styles use classes that start with `neko-`, such as
 `div +neko-progress-fill`. Styles written after the import win, so they can
-be restyled freely. See `src/widgets` for their source, and the `widgets`
+be restyled freely. That also means a general style such as
+`style button { ... }` written after the import overrides theirs too, so
+prefer styles with a class of your own. See `src/widgets` for their source, and the `widgets`
 example.
 
 ## Compile-time args

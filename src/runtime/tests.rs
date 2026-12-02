@@ -1323,3 +1323,136 @@ fn endless_widget_recursion_stops() {
     "#);
     assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
 }
+
+const SPINNER: &str = r#"
+def number-spinner {
+  input start = 0;
+  state count = $start;
+
+  layout div {
+    with button {
+      on class-added(down) { set count = $count - 1; }
+      with p { text: "-"; }
+    }
+    with p { text: $count; }
+    with button {
+      on class-added(down) { set count = $count + 1; emit $count; }
+      with p { text: "+"; }
+    }
+  }
+}
+"#;
+
+/// Presses a button: adds and removes the `down` class.
+fn press(r: &mut Runtime, button: Id) {
+    r.set_native_class(button, native_class::DOWN, true);
+    r.update(0.0);
+    r.set_native_class(button, native_class::DOWN, false);
+    r.update(0.0);
+}
+
+fn buttons(r: &Runtime) -> Vec<Id> {
+    elems(r)
+        .into_iter()
+        .filter(|e| r.elems[*e].native == NativeKind::Button)
+        .collect()
+}
+
+#[test]
+fn widget_state_is_set_by_on_blocks() {
+    let mut r = rt(&format!(
+        "{SPINNER} layout div {{ with number-spinner {{ start: 5; }} with number-spinner; }}"
+    ));
+    assert_eq!(texts(&r), ["-", "5", "+", "-", "0", "+"]);
+    let b = buttons(&r);
+    press(&mut r, b[1]);
+    press(&mut r, b[1]);
+    press(&mut r, b[0]);
+    // Each instance has its own state.
+    press(&mut r, b[2]);
+    assert_eq!(texts(&r), ["-", "6", "+", "-", "-1", "+"]);
+    // Actions after `set` see the new value.
+    let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
+    assert_eq!(events, [Value::from(6), Value::from(7)]);
+}
+
+#[test]
+fn widget_state_starts_from_its_initial_value_only() {
+    let mut r = rt(&format!(
+        "{SPINNER} var s = 1; layout number-spinner {{ start: $s; }}"
+    ));
+    assert_eq!(texts(&r), ["-", "1", "+"]);
+    let b = buttons(&r);
+    press(&mut r, b[1]);
+    assert_eq!(texts(&r), ["-", "2", "+"]);
+    // Changing what it started from does not reset it.
+    set(&mut r, "s", 10);
+    assert_eq!(texts(&r), ["-", "2", "+"]);
+}
+
+#[test]
+fn widget_state_triggers_changed() {
+    let mut r = rt(r#"
+def toggle {
+  state on = false;
+  layout button {
+    class active if $on;
+    on class-added(down) { set on = not $on; }
+    on changed($on) local v { emit "toggled " + $v; }
+    with p if $on { text: "on"; }
+  }
+}
+layout toggle;
+"#);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), ["on"]);
+    press(&mut r, b);
+    assert!(texts(&r).is_empty());
+    let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
+    assert_eq!(
+        events,
+        [Value::from("toggled true"), Value::from("toggled false")]
+    );
+}
+
+#[test]
+fn named_widgets_keep_their_state() {
+    let src = format!(
+        "{SPINNER} var shown = true; layout div {{
+            with number-spinner if $shown {{ id lives; }}
+            with number-spinner if $shown;
+        }}"
+    );
+    let mut r = rt(&src);
+    let b = buttons(&r);
+    press(&mut r, b[1]);
+    press(&mut r, b[3]);
+    assert_eq!(texts(&r), ["-", "1", "+", "-", "1", "+"]);
+    set(&mut r, "shown", false);
+    set(&mut r, "shown", true);
+    assert_eq!(texts(&r), ["-", "1", "+", "-", "0", "+"]);
+
+    // Also across rebuilds, such as hot reloads.
+    let saved = r.take_saved();
+    let program = compile(&parse(&src).unwrap()).unwrap();
+    let r = Runtime::with_saved(Arc::new(program), saved);
+    assert_eq!(texts(&r), ["-", "1", "+", "-", "0", "+"]);
+}
+
+#[test]
+fn endless_state_loops_stop() {
+    let mut r = rt(r#"
+def counter {
+  state n = 0;
+  layout p {
+    text: $n;
+    on changed($n) { set n = $n + 1; }
+    on load { set n = 1; }
+  }
+}
+layout counter;
+"#);
+    r.update(0.0);
+    assert!(r.reported.iter().any(|m| m.contains("`set`s in one frame")));
+}

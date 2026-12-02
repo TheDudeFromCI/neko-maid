@@ -1,21 +1,27 @@
-// The widgets that come with NekoMaid, scroll panes, multiline text inputs,
-// and a widget that uses itself.
+// The widgets that come with NekoMaid, scroll panes and multiline text
+// inputs.
 
 import "neko://progress-bar";
 import "neko://loading-spinner";
 import "neko://tooltip";
+import "neko://number-spinner";
+import "neko://selector";
+import "neko://dropdown";
+import "neko://tree-view";
 
 var progress = 0;
 var notes = "";
 var log = [];
-var outline = {
-  name: "Inventory",
+var last-choice = "Nothing chosen yet.";
+var inventory = {
+  label: "Inventory",
   children: [
-    { name: "Weapons", children: [
-      { name: "Sword", children: [] },
-      { name: "Bow", children: [{ name: "Arrows x20", children: [] }] },
+    { label: "Weapons", children: [
+      { label: "Sword" },
+      { label: "Bow", children: [{ label: "Arrows x20", value: "arrows" }] },
     ] },
-    { name: "Potions", children: [{ name: "Healing", children: [] }] },
+    { label: "Potions", children: [{ label: "Healing" }, { label: "Mana" }] },
+    { label: "Gold: 120" },
   ],
 };
 
@@ -31,7 +37,7 @@ style div +panel {
 
 style p +title { font-size: 20px; color: #9cf; }
 
-style button {
+style button +action {
   padding-top: 6px;
   padding-bottom: 6px;
   padding-left: 12px;
@@ -39,7 +45,7 @@ style button {
   border-radius: 4px;
   background-color: #445;
 }
-style button +hover { background-color: #556; }
+style button +action +hover { background-color: #556; }
 
 style text-input {
   width: 260px;
@@ -62,24 +68,6 @@ style div +scroll-pane {
   overflow-y: scroll;
   border-radius: 4px;
   background-color: #1b1b22;
-}
-
-// Uses itself once for every child, which stops at items without children.
-def outline-item {
-  input item = null;
-  input depth = 0;
-
-  layout div {
-    flex-direction: column;
-    with p {
-      margin-left: $depth * 16px;
-      text: (if len($item.children) > 0 then "▸ " else "• ") + $item.name;
-    }
-    with outline-item for local child of $item.children {
-      item: $child;
-      depth: $depth + 1;
-    }
-  }
 }
 
 layout div {
@@ -115,16 +103,37 @@ layout div {
     with div {
       column-gap: 8px;
       with button {
+        class action;
         emit "reset" on click;
         with p { text: "Reset"; }
         with tooltip { text: "Starts the bar over."; }
       }
       with button {
+        class action;
         emit "log" on click;
         with p { text: "Log"; }
         with tooltip { text: "Adds a line to the log."; class neko-tooltip-below; }
       }
     }
+  }
+
+  with div {
+    class panel;
+    with p { class title; text: "Choices"; }
+    with number-spinner { name: "players"; start: 2; min: 1; max: 8; }
+    with selector {
+      name: "difficulty";
+      options: ["easy", "normal", "hard"];
+      start: "normal";
+      labels: { easy: "Easy", normal: "Normal", hard: "Hard!" };
+    }
+    with dropdown {
+      name: "resolution";
+      options: ["1280x720", "1920x1080", "2560x1440"];
+      start: "1920x1080";
+      labels: { "1920x1080": "1920x1080 (recommended)" };
+    }
+    with p { width: 260px; text: $last-choice; }
   }
 
   with div {
@@ -154,8 +163,8 @@ layout div {
     with div {
       class scroll-pane;
       drag-scroll: true;
-      with outline-item { item: $outline; }
-      with outline-item { item: $outline; }
+      with tree-view { name: "inventory"; item: $inventory; open: true; }
+      with tree-view { name: "inventory"; item: $inventory; }
     }
   }
 }

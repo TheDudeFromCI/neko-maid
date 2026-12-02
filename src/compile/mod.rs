@@ -28,6 +28,9 @@ pub(crate) enum SlotDef {
     Value(ExprSrc),
     /// A widget input, by index.
     Input(u16),
+    /// A widget `state`, with its initial expression. Evaluated once when the
+    /// widget is created; afterwards only `set` changes it.
+    State(ExprSrc),
     /// The `$value` of an interactive widget.
     Intrinsic,
     /// A `for local x of ...` loop variable.
@@ -121,6 +124,8 @@ pub(crate) struct WidgetTpl {
     pub frame: u32,
     /// The inputs as `(name, default)`.
     pub inputs: Vec<(PropId, ExprSrc)>,
+    /// The states as `(name, slot in the widget frame)`.
+    pub states: Vec<(Arc<str>, u16)>,
     /// The root layout.
     pub root: ElemTpl,
 }
@@ -224,6 +229,8 @@ pub(crate) enum ActionTpl {
     Set(PropId, ExprSrc, PropFlags),
     /// `emit value [if cond];`
     Emit(ExprSrc, Option<ExprSrc>),
+    /// `set state = value;`
+    SetState(VarRef, ExprSrc),
 }
 
 /// The flags of a property assignment.
@@ -933,7 +940,7 @@ impl Compiler {
         let n = f.slots.len();
         let deps = |slot: &SlotDef| -> Vec<u16> {
             match slot {
-                SlotDef::Value(ExprSrc::Dyn(e)) => e
+                SlotDef::Value(ExprSrc::Dyn(e)) | SlotDef::State(ExprSrc::Dyn(e)) => e
                     .refs
                     .iter()
                     .filter(|r| r.frame == frame)
@@ -989,9 +996,11 @@ impl Compiler {
         let mut spans = Vec::new();
         let mut input_decls = Vec::new();
         let mut local_decls = Vec::new();
+        let mut state_decls = Vec::new();
         let mut root = None;
         for b in &d.body {
             match b {
+                BodyItem::State(s) => state_decls.push(s),
                 BodyItem::Input(i) => {
                     names.insert(i.name.name.clone(), slots.len() as u16);
                     slots.push(SlotDef::Input(input_decls.len() as u16));
@@ -1061,6 +1070,17 @@ impl Compiler {
             slots.push(SlotDef::Value(ExprSrc::Const(Value::Null)));
             spans.push(l.name.span);
         }
+        for s in &state_decls {
+            if names.contains_key(&s.name.name) {
+                return Err(NekoError::new(
+                    s.name.span,
+                    format!("`${}` is already defined in this widget", s.name.name),
+                ));
+            }
+            names.insert(s.name.name.clone(), slots.len() as u16);
+            slots.push(SlotDef::State(ExprSrc::Const(Value::Null)));
+            spans.push(s.name.span);
+        }
         let root = root.unwrap();
         if root.output.is_some() || root.for_each.is_some() || root.condition.is_some() {
             return Err(NekoError::new(
@@ -1081,6 +1101,11 @@ impl Compiler {
         for (i, l) in local_decls.iter().enumerate() {
             let e = self.expr(&l.value)?;
             self.prog.frames[frame as usize].slots[first_local + i] = SlotDef::Value(e);
+        }
+        let first_state = first_local + local_decls.len();
+        for (i, s) in state_decls.iter().enumerate() {
+            let e = self.expr(&s.value)?;
+            self.prog.frames[frame as usize].slots[first_state + i] = SlotDef::State(e);
         }
         // Inputs depend on their default expressions.
         let mut input_deps: Vec<Vec<u16>> = Vec::new();
@@ -1104,10 +1129,16 @@ impl Compiler {
         let root = root?;
         self.scopes.pop();
 
+        let states = state_decls
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (Arc::from(s.name.name.as_str()), (first_state + i) as u16))
+            .collect();
         Ok(WidgetTpl {
             name: Arc::from(d.name.name.as_str()),
             frame,
             inputs,
+            states,
             root,
         })
     }
@@ -1266,6 +1297,12 @@ impl Compiler {
                     return Err(NekoError::new(
                         v.name.span,
                         "`input` can only be declared at the top of a `def` block",
+                    ));
+                }
+                BodyItem::State(v) => {
+                    return Err(NekoError::new(
+                        v.name.span,
+                        "`state` can only be declared at the top of a `def` block",
                     ));
                 }
                 BodyItem::Var(v) => {
@@ -1506,6 +1543,7 @@ impl Compiler {
                 }
                 BodyItem::Local(_)
                 | BodyItem::Input(_)
+                | BodyItem::State(_)
                 | BodyItem::Var(_)
                 | BodyItem::Style(_)
                 | BodyItem::Id(_) => {}
@@ -1664,6 +1702,24 @@ impl Compiler {
                     Action::Emit(e) => {
                         let (value, cond) = self.emit_action(e)?;
                         ActionTpl::Emit(value, cond)
+                    }
+                    Action::SetState(name, value) => {
+                        let r = self.lookup(&name.name).filter(|r| {
+                            matches!(
+                                self.prog.frames[r.frame as usize].slots.get(r.slot as usize),
+                                Some(SlotDef::State(_))
+                            )
+                        });
+                        let Some(r) = r else {
+                            return Err(NekoError::new(
+                                name.span,
+                                format!(
+                                    "`{}` is not a `state` of this widget; `set` can only change a `state` declared in the `def` it is written in",
+                                    name.name
+                                ),
+                            ));
+                        };
+                        ActionTpl::SetState(r, self.expr(value)?)
                     }
                 });
             }

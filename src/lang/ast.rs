@@ -89,6 +89,9 @@ pub enum BodyItem {
     Local(VarDecl),
     /// `input name = expr;`
     Input(VarDecl),
+    /// `state name = expr;` A variable of a widget instance that `set` can
+    /// change. (Only valid at the top of a `def`.)
+    State(VarDecl),
     /// `var name = expr;` (Only valid at the top level.)
     Var(VarDecl),
     /// `class name [if expr];`
@@ -166,6 +169,8 @@ pub enum Action {
     Set(PropAssign),
     /// `emit expr;`
     Emit(EmitStmt),
+    /// `set name = expr;` Changes a `state` of the enclosing widget.
+    SetState(Ident, Expr),
 }
 
 /// A `play` statement.

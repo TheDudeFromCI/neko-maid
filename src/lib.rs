@@ -37,6 +37,10 @@ impl Plugin for NekoMaidPlugin {
         bevy::asset::embedded_asset!(app, "widgets/progress-bar.neko_ui");
         bevy::asset::embedded_asset!(app, "widgets/loading-spinner.neko_ui");
         bevy::asset::embedded_asset!(app, "widgets/tooltip.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/number-spinner.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/selector.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/dropdown.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/tree-view.neko_ui");
 
         app.init_asset::<asset::NekoMaidUI>()
             .init_asset_loader::<asset::NekoMaidAssetLoader>()
