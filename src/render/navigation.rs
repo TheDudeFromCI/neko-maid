@@ -33,6 +33,8 @@ pub(crate) struct NavigationState {
     tree: Option<Entity>,
     order: Vec<Entity>,
     focused_slot: Option<usize>,
+    /// Whether the active tree's `TabGroup` was inserted by navigation.
+    owns_group: bool,
 }
 
 fn collect_controls(
@@ -79,7 +81,9 @@ pub(crate) fn prepare(
     elements: Query<&NekoElement>,
     hierarchy: Query<(Option<&Children>, Option<&NekoElement>)>,
     mut trees: Query<&mut NekoUITree>,
+    groups: Query<(), With<TabGroup>>,
     mut commands: Commands,
+    mut outgoing: MessageWriter<NekoEvent>,
 ) {
     let tree = active
         .as_ref()
@@ -95,13 +99,18 @@ pub(crate) fn prepare(
 
     if state.tree != tree {
         if let Some(previous) = state.tree
+            && state.owns_group
             && let Ok(mut entity) = commands.get_entity(previous)
         {
             entity.remove::<TabGroup>();
         }
-        if let Some(tree) = tree {
-            // A modal group confines Bevy's helper to this tree once it
-            // has focus. Initial focus is selected from our eligible list.
+        // A modal group confines Bevy's helper to this tree once it has
+        // focus. Initial focus is selected from our eligible list. A group
+        // the user already placed on the tree is left untouched.
+        state.owns_group = tree.is_some_and(|tree| !groups.contains(tree));
+        if let Some(tree) = tree
+            && state.owns_group
+        {
             commands.entity(tree).insert(TabGroup::modal());
         }
     }
@@ -124,23 +133,34 @@ pub(crate) fn prepare(
         let stale = owner.is_none() || (owner == tree && !order.contains(&focused));
         if switched_away || stale {
             // If focus was explicitly cleared by the pointer or Escape,
-            // there is nothing to repair. An invalidated target uses its
-            // old position, where the next surviving control now sits.
+            // there is nothing to repair. An invalidated target moves to the
+            // nearest surviving neighbor, else to its old position.
             let fallback = if !switched_away && state.tree == tree && !order.is_empty() {
                 state.focused_slot.map(|slot| {
-                    state
-                        .order
+                    let survives = |candidate: &&Entity| order.contains(candidate);
+                    let slot = slot.min(state.order.len());
+                    state.order[slot..]
                         .iter()
-                        .skip(slot + 1)
-                        .chain(state.order.iter().take(slot))
-                        .find(|candidate| order.contains(candidate))
+                        .skip(1)
+                        .find(survives)
+                        .or_else(|| state.order[..slot].iter().rev().find(survives))
                         .copied()
-                        .unwrap_or_else(|| order.get(slot).copied().unwrap_or(order[0]))
+                        .unwrap_or(order[slot.min(order.len() - 1)])
                 })
             } else {
                 None
             };
             change_focus(&mut focus, fallback, &elements, &mut trees);
+            // The previous menu is no longer synced by `navigate`, so publish
+            // its blur and style change in this update.
+            if switched_away
+                && let Some(owner) = owner
+                && let Ok(mut ui) = trees.get_mut(owner)
+                && let Some(rt) = ui.runtime.as_mut()
+            {
+                rt.settle();
+                sync_tree(rt, owner, &mut commands, &mut outgoing);
+            }
         }
     }
     state.tree = tree;
@@ -222,6 +242,7 @@ fn directional_map(
     map
 }
 
+#[derive(Clone, Copy)]
 enum Input<'a> {
     Keyboard(&'a KeyboardInput, bool),
     Gamepad(GamepadButton),
@@ -276,6 +297,26 @@ pub(crate) fn navigate(
             Input::Gamepad(button) => gamepad_action(button),
         };
         let current = focus.entity.filter(|entity| state.order.contains(entity));
+        // Keys typed into a text input of another tree stay there, so arrows
+        // and Tab cannot pull focus into the menu.
+        if current.is_none()
+            && let (Some(entity), Input::Keyboard(key, _)) = (focus.entity, input)
+        {
+            let mut typing = false;
+            let mut blur = false;
+            with_runtime(entity, &elements, &mut trees, |rt, id| {
+                if rt.is_enabled(id) && rt.elems[id].native == NativeKind::TextInput {
+                    typing = true;
+                    blur = edit_text(rt, id, std::iter::once(key));
+                }
+            });
+            if blur {
+                change_focus(&mut focus, None, &elements, &mut trees);
+            }
+            if typing {
+                continue;
+            }
+        }
         if let Some(Action::Tab(reverse)) = action {
             let next = if let Some(entity) = current {
                 let action = if reverse {
@@ -283,7 +324,9 @@ pub(crate) fn navigate(
                 } else {
                     NavAction::Next
                 };
-                tab.navigate(&InputFocus::from_entity(entity), action).ok()
+                tab.navigate(&InputFocus::from_entity(entity), action)
+                    .ok()
+                    .filter(|next| state.order.contains(next))
             } else if reverse {
                 state.order.last().copied()
             } else {
@@ -304,16 +347,6 @@ pub(crate) fn navigate(
                     &elements,
                     &mut trees,
                 );
-            } else if let (Some(entity), Input::Keyboard(key, _)) = (focus.entity, input) {
-                let mut blur = false;
-                with_runtime(entity, &elements, &mut trees, |rt, id| {
-                    if rt.is_enabled(id) && rt.elems[id].native == NativeKind::TextInput {
-                        blur = edit_text(rt, id, std::iter::once(key));
-                    }
-                });
-                if blur {
-                    change_focus(&mut focus, None, &elements, &mut trees);
-                }
             }
             continue;
         };
@@ -392,6 +425,11 @@ fn adjust_slider(rt: &mut Runtime, id: Id, direction: f64) {
         .filter(|&step| step > 0.0)
         .unwrap_or((max - min).abs() / 20.0);
     let current = rt.intrinsic(id).and_then(Value::as_f64).unwrap_or(min);
-    let next = (current + direction * step).clamp(min.min(max), min.max(max));
+    let mut next = current + direction * step;
+    if step > 0.0 {
+        // Snap to the same grid as dragging.
+        next = min + ((next - min) / step).round() * step;
+    }
+    let next = next.clamp(min.min(max), min.max(max));
     rt.set_intrinsic(id, Value::Number((next * 1e9).round() / 1e9));
 }

@@ -591,13 +591,16 @@ bindings using Bevy 0.17 input events.
 - Arrow keys and the gamepad D-pad move to a control in the requested
   direction using the laid-out positions. Left and Right adjust a focused
   slider. Up and Down move focus while a text input has keyboard focus.
+  Keys typed into a text input of another UI tree stay in that input.
 - Enter, Space, and the gamepad south button activate a focused button.
   Space and gamepad confirm toggle a focused checkbox. Enter and gamepad
   confirm submit a focused text input. Escape clears text input focus.
 - Use `+focused` to draw a focus indicator. When an eligible named control
   survives a rebuild, it keeps focus. If it disappears, navigation tries the
-  next surviving control in the previous tab order, then the previous
-  position in the new order. An empty menu clears focus.
+  next surviving control in the previous tab order, then the one before it,
+  then the same position in the new order (or the last control). An empty
+  menu clears focus. NekoMaid adds a modal `TabGroup` to the tree entity
+  unless it already has one, and removes only the group it added.
 
 ```nekomaid
 style button +focused {
