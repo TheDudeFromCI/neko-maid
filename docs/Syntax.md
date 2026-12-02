@@ -21,6 +21,7 @@ one wins.
 - [Conditions and Loops](#conditions-and-loops)
 - [Native Widgets](#native-widgets)
 - [Events](#events)
+- [Menu navigation](#menu-navigation)
 - [Triggers](#triggers)
 - [Animations](#animations)
 - [Targets](#targets)
@@ -332,7 +333,7 @@ What is kept:
 - Properties set by `on` blocks.
 - The shown values of properties marked [`target`](#targets).
 - Keyboard focus across rebuilds, if the same id still belongs to an enabled
-  text input in the same UI tree.
+  text input or an eligible control in an active [menu](#menu-navigation).
 
 Running animations are not kept, and `on load` runs again. Ids must be unique
 in a file, but different branches of a compile-time arg may reuse one. Since
@@ -363,7 +364,7 @@ Interactive native widgets also receive **native classes** automatically:
 | ---------- | ---------------------------------------------- |
 | `hover`    | The pointer is over the element.               |
 | `down`     | The pointer is pressed on the element.         |
-| `focused`  | The element has keyboard focus (text inputs).  |
+| `focused`  | A text input or active menu control has focus.  |
 | `disabled` | The element's `disabled` property is true.     |
 
 ```nekomaid
@@ -552,12 +553,16 @@ layout slider {
 | `hover`     | The pointer entered the element.                        |
 | `leave`     | The pointer left the element.                           |
 | `changed`   | The user changed the element's `$value`.                |
-| `submit`    | Enter was pressed in a text input.                      |
+| `submit`    | A button was activated or Enter was pressed in a text input. |
 | `focus`     | The element gained keyboard focus.                      |
 | `blur`      | The element lost keyboard focus.                        |
 
 Emitted events are sent to the engine as `NekoEvent` messages, and also
 trigger the UI's own `on event` blocks.
+
+Use `emit ... on submit` for button actions. A pointer click emits `click`
+followed by `submit`. Enter, Space, and gamepad confirm emit only `submit`
+on a focused button in an active menu.
 
 ### Receiving events
 
@@ -571,6 +576,38 @@ layout p {
     text: $e;
     play fade-in;
   }
+}
+```
+
+## Menu navigation
+
+Insert the Rust resource `NekoNavigation { tree }`, where `tree` is the
+entity holding your `NekoUITree`. Change the resource to switch active
+menus and remove it when the menu closes. `NekoMaidPlugin` provides the
+bindings using Bevy 0.17 input events.
+
+- Tab and Shift+Tab cycle through visible, enabled buttons, sliders,
+  checkboxes, and text inputs in template order.
+- Arrow keys and the gamepad D-pad move to a control in the requested
+  direction using the laid-out positions. Left and Right adjust a focused
+  slider. Up and Down move focus while a text input has keyboard focus.
+- Enter, Space, and the gamepad south button activate a focused button.
+  Space and gamepad confirm toggle a focused checkbox. Enter and gamepad
+  confirm submit a focused text input. Escape clears text input focus.
+- Use `+focused` to draw a focus indicator. When an eligible named control
+  survives a rebuild, it keeps focus. If it disappears, navigation tries the
+  next surviving control in the previous tab order, then the previous
+  position in the new order. An empty menu clears focus.
+
+```nekomaid
+style button +focused {
+  border-color: yellow;
+  border-width: 2px;
+}
+
+layout button {
+  emit "continue" on submit;
+  with p { text: "Continue"; }
 }
 ```
 

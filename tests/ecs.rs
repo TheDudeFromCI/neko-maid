@@ -4,9 +4,11 @@ use bevy::asset::{AssetEvent, AssetPlugin};
 use bevy::ecs::message::Messages;
 use bevy::input::{
     ButtonState,
+    gamepad::GamepadButtonStateChangedEvent,
     keyboard::{Key, KeyboardInput},
 };
 use bevy::prelude::*;
+use bevy::ui::UiGlobalTransform;
 use neko_maid::NekoFocus;
 use neko_maid::prelude::*;
 
@@ -145,6 +147,7 @@ style button +hover { background-color: #808080; }
 layout button {
   emit "button pressed" on down;
   emit "clicked" on click;
+  emit "submitted" on submit;
   with p { text: "Click me"; }
 }
 layout p {
@@ -176,7 +179,11 @@ layout p {
     let values: Vec<Value> = events.iter().map(|e| e.value.clone()).collect();
     assert_eq!(
         values,
-        vec![Value::from("button pressed"), Value::from("clicked")]
+        vec![
+            Value::from("button pressed"),
+            Value::from("clicked"),
+            Value::from("submitted"),
+        ]
     );
     assert_eq!(events[0].tree, tree);
     assert_eq!(events[0].element, Some(button));
@@ -301,6 +308,282 @@ layout div {
     app.update();
     assert_eq!(app.world().resource::<NekoFocus>().entity, None);
     assert_eq!(texts(&mut app, tree), vec!["AB"]);
+}
+
+fn key(app: &mut App, code: KeyCode, logical: Key, state: ButtonState, repeat: bool) {
+    let text = match &logical {
+        Key::Character(text) => Some(text.clone()),
+        _ => None,
+    };
+    app.world_mut().write_message(KeyboardInput {
+        key_code: code,
+        logical_key: logical,
+        state,
+        text,
+        repeat,
+        window: Entity::PLACEHOLDER,
+    });
+}
+
+fn press(app: &mut App, code: KeyCode, logical: Key) {
+    key(app, code, logical, ButtonState::Pressed, false);
+    app.update();
+}
+
+fn widget(app: &mut App, label: &str) -> Entity {
+    let text = find_text(app, label);
+    app.world().get::<ChildOf>(text).unwrap().parent()
+}
+
+fn focused(app: &App) -> Option<Entity> {
+    app.world().resource::<NekoFocus>().entity
+}
+
+fn take_event_values(app: &mut App) -> Vec<Value> {
+    app.world_mut()
+        .resource_mut::<Messages<NekoEvent>>()
+        .drain()
+        .map(|event| event.value)
+        .collect()
+}
+
+#[test]
+fn keyboard_navigation_uses_current_tab_order_and_submits_buttons() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+var show = true;
+style button +focused { background-color: blue; }
+layout div {
+  with button { with p { text: "First"; } }
+  with button { disabled: true; with p { text: "Disabled"; } }
+  with div { visibility: hidden; with button { with p { text: "Hidden"; } } }
+  with div { display: none; with button { with p { text: "Collapsed"; } } }
+  with button if $show {
+    emit "submit" on submit;
+    emit "click" on click;
+    with p { text: "Middle"; }
+  }
+  with button { with p { text: "Last"; } }
+}
+"#,
+    );
+    let first = widget(&mut app, "First");
+    let middle = widget(&mut app, "Middle");
+    let last = widget(&mut app, "Last");
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), None);
+
+    app.world_mut().insert_resource(NekoNavigation { tree });
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), Some(first));
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), Some(middle));
+    assert_eq!(
+        app.world().get::<BackgroundColor>(middle).unwrap().0,
+        Color::from(bevy::color::palettes::css::BLUE)
+    );
+    key(
+        &mut app,
+        KeyCode::Enter,
+        Key::Enter,
+        ButtonState::Pressed,
+        false,
+    );
+    key(
+        &mut app,
+        KeyCode::Enter,
+        Key::Enter,
+        ButtonState::Pressed,
+        true,
+    );
+    app.update();
+    assert_eq!(take_event_values(&mut app), vec![Value::from("submit")]);
+
+    // Modifier press and release may both arrive before the next update.
+    key(
+        &mut app,
+        KeyCode::ShiftLeft,
+        Key::Shift,
+        ButtonState::Pressed,
+        false,
+    );
+    key(
+        &mut app,
+        KeyCode::Tab,
+        Key::Tab,
+        ButtonState::Pressed,
+        false,
+    );
+    key(
+        &mut app,
+        KeyCode::ShiftLeft,
+        Key::Shift,
+        ButtonState::Released,
+        false,
+    );
+    app.update();
+    assert_eq!(focused(&app), Some(first));
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), Some(middle));
+    set_var(&mut app, tree, "show", false);
+    assert_eq!(focused(&app), Some(last));
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), Some(first));
+
+    app.world_mut().remove_resource::<NekoNavigation>();
+    app.update();
+    assert_eq!(focused(&app), None);
+}
+
+#[test]
+fn navigation_restores_named_focus_and_falls_back_for_unnamed_widgets() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+layout button { with p { text: "A"; } }
+layout button { id retained; with p { text: "B"; } }
+"#,
+    );
+    app.world_mut().insert_resource(NekoNavigation { tree });
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    let b = widget(&mut app, "B");
+    assert_eq!(focused(&app), Some(b));
+
+    let asset = app.world().get::<NekoUITree>(tree).unwrap().asset().id();
+    let reload = |app: &mut App, source| {
+        app.world_mut()
+            .resource_mut::<Assets<NekoMaidUI>>()
+            .insert(asset, NekoMaidUI::from_source(source).unwrap())
+            .unwrap();
+        app.update();
+        app.update();
+    };
+    reload(
+        &mut app,
+        r#"
+layout button { id retained; with p { text: "B moved"; } }
+layout button { with p { text: "A"; } }
+"#,
+    );
+    let replacement = widget(&mut app, "B moved");
+    assert_ne!(replacement, b);
+    assert_eq!(focused(&app), Some(replacement));
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    let a = widget(&mut app, "A");
+    assert_eq!(focused(&app), Some(a));
+
+    reload(
+        &mut app,
+        r#"
+layout button { with p { text: "First"; } }
+layout button { with p { text: "Next at previous slot"; } }
+"#,
+    );
+    let next = widget(&mut app, "Next at previous slot");
+    assert_eq!(focused(&app), Some(next));
+    reload(&mut app, "layout div;");
+    assert_eq!(focused(&app), None);
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    assert_eq!(focused(&app), None);
+}
+
+#[test]
+fn directional_input_uses_layout_and_gamepad_confirm_submits() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+layout button { with p { text: "Top left"; } }
+layout button {
+  with p { text: "Top right"; }
+  emit "confirm" on submit;
+  emit "mouse" on click;
+}
+layout button { with p { text: "Bottom left"; } }
+layout button { with p { text: "Bottom right"; } }
+"#,
+    );
+    let top_left = widget(&mut app, "Top left");
+    let top_right = widget(&mut app, "Top right");
+    let bottom_left = widget(&mut app, "Bottom left");
+    let bottom_right = widget(&mut app, "Bottom right");
+    for (entity, position) in [
+        (top_left, Vec2::new(20.0, 20.0)),
+        (top_right, Vec2::new(120.0, 20.0)),
+        (bottom_left, Vec2::new(20.0, 80.0)),
+        (bottom_right, Vec2::new(120.0, 80.0)),
+    ] {
+        app.world_mut().entity_mut(entity).insert((
+            ComputedNode {
+                size: Vec2::splat(20.0),
+                ..default()
+            },
+            UiGlobalTransform::from(bevy::math::Affine2::from_translation(position)),
+        ));
+    }
+    app.world_mut().insert_resource(NekoNavigation { tree });
+    press(&mut app, KeyCode::Tab, Key::Tab);
+    // A remapped key should navigate according to its logical meaning.
+    press(&mut app, KeyCode::NumpadEnter, Key::ArrowDown);
+    assert_eq!(focused(&app), Some(bottom_left));
+
+    let gamepad = app.world_mut().spawn_empty().id();
+    for (button, expected) in [
+        (GamepadButton::DPadRight, bottom_right),
+        (GamepadButton::DPadUp, top_right),
+        (GamepadButton::South, top_right),
+    ] {
+        app.world_mut()
+            .write_message(GamepadButtonStateChangedEvent::new(
+                gamepad,
+                button,
+                ButtonState::Pressed,
+            ));
+        app.update();
+        assert_eq!(focused(&app), Some(expected));
+    }
+    assert_eq!(take_event_values(&mut app), vec![Value::from("confirm")]);
+}
+
+#[test]
+fn keyboard_navigation_edits_controls_in_event_order() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+layout slider {
+  value: 0.5;
+  step: 0.1;
+  emit $value on changed;
+}
+layout checkbox { emit $value on changed; }
+layout text-input { emit $value on submit; }
+"#,
+    );
+    app.world_mut().insert_resource(NekoNavigation { tree });
+    for (code, logical) in [
+        (KeyCode::Tab, Key::Tab),
+        (KeyCode::ArrowRight, Key::ArrowRight),
+        (KeyCode::Tab, Key::Tab),
+        (KeyCode::Space, Key::Character(" ".into())),
+        (KeyCode::Tab, Key::Tab),
+        (KeyCode::KeyA, Key::Character("A".into())),
+        (KeyCode::Space, Key::Character(" ".into())),
+        (KeyCode::KeyB, Key::Character("B".into())),
+        (KeyCode::Enter, Key::Enter),
+    ] {
+        key(&mut app, code, logical, ButtonState::Pressed, false);
+    }
+    app.update();
+    assert_eq!(
+        take_event_values(&mut app),
+        vec![Value::from(0.6), Value::from(true), Value::from("A B")]
+    );
+    assert_eq!(texts(&mut app, tree), vec!["A B|"]);
 }
 
 #[test]

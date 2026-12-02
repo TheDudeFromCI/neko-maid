@@ -7,9 +7,11 @@ use bevy::prelude::*;
 
 pub(crate) mod apply;
 pub(crate) mod input;
+pub(crate) mod navigation;
 
 use apply::{ElemComponents, InputText, SliderThumb, apply, spawn_native};
 use input::{NekoFocus, set_focus_state};
+use navigation::NekoNavigation;
 
 use crate::asset::NekoMaidUI;
 use crate::compile::props::NativeKind;
@@ -50,6 +52,7 @@ pub(crate) fn build_trees(
     mut trees: Query<(Entity, &mut NekoUITree, &mut Node, Has<Neko3dUITree>)>,
     elements: Query<&NekoElement>,
     mut focus: ResMut<NekoFocus>,
+    navigation: Option<Res<NekoNavigation>>,
     mut commands: Commands,
 ) {
     for (entity, mut tree, mut node, is_3d) in &mut trees {
@@ -97,12 +100,15 @@ pub(crate) fn build_trees(
                 }
             }
         };
+        let navigable = navigation.as_ref().is_some_and(|nav| nav.tree == entity);
         let focused_name = focus.entity.and_then(|focused| {
             let element = elements.get(focused).ok()?;
             if element.tree != entity {
                 return None;
             }
-            focus.entity = None;
+            if !navigable {
+                focus.entity = None;
+            }
             tree.runtime.as_ref()?.elems.get(element.id)?.id.clone()
         });
         tree.built_args = tree.args.clone();
@@ -114,7 +120,8 @@ pub(crate) fn build_trees(
             // the input exists. Restore it before processing keyboard input.
             rt.settle();
             if let Some(&id) = rt.named.get(&name)
-                && rt.elems[id].native == NativeKind::TextInput
+                && (rt.elems[id].native == NativeKind::TextInput
+                    || (navigable && rt.elems[id].native.is_interactive()))
                 && rt.is_enabled(id)
             {
                 focus.entity = spawn_element(&mut commands, entity, rt, id);
@@ -129,7 +136,12 @@ pub(crate) fn build_trees(
 }
 
 /// Spawns a realized element once and records its Bevy entities.
-fn spawn_element(commands: &mut Commands, tree: Entity, rt: &mut Runtime, id: Id) -> Option<Entity> {
+fn spawn_element(
+    commands: &mut Commands,
+    tree: Entity,
+    rt: &mut Runtime,
+    id: Id,
+) -> Option<Entity> {
     let e = rt.elems.get_mut(id)?;
     if e.entity.is_none() {
         let (entity, internal) = spawn_native(commands, e.native, NekoElement { tree, id });
@@ -153,46 +165,56 @@ pub(crate) fn update_trees(
         };
         rt.update(dt);
 
-        // Spawn new elements.
-        for id in std::mem::take(&mut rt.spawned) {
-            spawn_element(&mut commands, tree_entity, rt, id);
-        }
+        sync_tree(rt, tree_entity, &mut commands, &mut events);
+    }
+}
 
-        // Despawn removed elements.
-        for entity in std::mem::take(&mut rt.despawned) {
-            commands.entity(entity).try_despawn();
-        }
+/// Reconciles realized widgets and publishes their events.
+fn sync_tree(
+    rt: &mut Runtime,
+    tree_entity: Entity,
+    commands: &mut Commands,
+    events: &mut MessageWriter<NekoEvent>,
+) {
+    // Spawn new elements.
+    for id in std::mem::take(&mut rt.spawned) {
+        spawn_element(commands, tree_entity, rt, id);
+    }
 
-        // Reorder children.
-        let mut parents = std::mem::take(&mut rt.children_dirty);
-        parents.sort_unstable();
-        parents.dedup();
-        let mut list = Vec::new();
-        for parent in parents {
-            list.clear();
-            let parent_entity = match parent {
-                None => tree_entity,
-                Some(p) => match rt.elems.get(p) {
-                    Some(e) => {
-                        let Some(ent) = e.entity else { continue };
-                        list.extend(e.internal);
-                        ent
-                    }
-                    None => continue,
-                },
-            };
-            rt.realized_children(parent, &mut list);
-            commands.entity(parent_entity).replace_children(&list);
-        }
+    // Despawn removed elements.
+    for entity in std::mem::take(&mut rt.despawned) {
+        commands.entity(entity).try_despawn();
+    }
 
-        // Outgoing events.
-        for ev in std::mem::take(&mut rt.outgoing) {
-            events.write(NekoEvent {
-                tree: tree_entity,
-                element: ev.entity,
-                value: ev.value,
-            });
-        }
+    // Reorder children.
+    let mut parents = std::mem::take(&mut rt.children_dirty);
+    parents.sort_unstable();
+    parents.dedup();
+    let mut list = Vec::new();
+    for parent in parents {
+        list.clear();
+        let parent_entity = match parent {
+            None => tree_entity,
+            Some(p) => match rt.elems.get(p) {
+                Some(e) => {
+                    let Some(ent) = e.entity else { continue };
+                    list.extend(e.internal);
+                    ent
+                }
+                None => continue,
+            },
+        };
+        rt.realized_children(parent, &mut list);
+        commands.entity(parent_entity).replace_children(&list);
+    }
+
+    // Outgoing events.
+    for ev in std::mem::take(&mut rt.outgoing) {
+        events.write(NekoEvent {
+            tree: tree_entity,
+            element: ev.entity,
+            value: ev.value,
+        });
     }
 }
 

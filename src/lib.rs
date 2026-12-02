@@ -1,7 +1,8 @@
 #![doc = include_str!("../README.md")]
 #![warn(missing_docs)]
 
-use bevy::input::keyboard::KeyboardInput;
+use bevy::input::gamepad::GamepadButtonStateChangedEvent;
+use bevy::input::keyboard::{KeyboardFocusLost, KeyboardInput};
 use bevy::prelude::*;
 
 pub mod asset;
@@ -13,11 +14,12 @@ pub mod tree;
 pub mod value;
 pub mod world;
 
-pub use render::input::NekoFocus;
+pub use render::{input::NekoFocus, navigation::NekoNavigation};
 
 /// Commonly used types.
 pub mod prelude {
     pub use crate::NekoMaidPlugin;
+    pub use crate::NekoNavigation;
     pub use crate::asset::NekoMaidUI;
     pub use crate::tree::{NekoElement, NekoEvent, NekoUITree};
     pub use crate::value::Value;
@@ -36,7 +38,10 @@ impl Plugin for NekoMaidPlugin {
             .init_asset_loader::<asset::NekoMaidAssetLoader>()
             .add_message::<tree::NekoEvent>()
             .add_message::<KeyboardInput>()
+            .add_message::<KeyboardFocusLost>()
+            .add_message::<GamepadButtonStateChangedEvent>()
             .init_resource::<NekoFocus>()
+            .init_resource::<render::navigation::NavigationState>()
             .add_systems(
                 Update,
                 (
@@ -46,6 +51,8 @@ impl Plugin for NekoMaidPlugin {
                     render::input::slider_drag,
                     render::input::text_input,
                     render::update_trees,
+                    render::navigation::prepare,
+                    render::navigation::navigate,
                     render::apply_props,
                 )
                     .chain()
