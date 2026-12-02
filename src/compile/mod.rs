@@ -327,11 +327,166 @@ impl Program {
     }
 }
 
-/// Compiles a parsed module.
+/// One combination of compile-time args: each arg's name and value.
+pub type Args = Vec<(Arc<str>, Value)>;
+
+/// The compile-time args declared by a module: each arg's name and allowed
+/// values. The first value is the default.
+pub type ArgValues = Vec<(Arc<str>, Vec<Value>)>;
+
+/// Above this many combinations of compile-time args, loading warns that
+/// compiling every combination takes time and memory.
+pub const ARG_COMBINATIONS_WARN: usize = 24;
+
+/// Loading fails above this many combinations of compile-time args.
+pub const ARG_COMBINATIONS_MAX: usize = 99;
+
+/// Compiles a parsed module, with every compile-time arg at its default.
 pub fn compile(module: &Module) -> Result<Program, NekoError> {
-    let mut c = Compiler::default();
+    let args = declared_args(module)?
+        .into_iter()
+        .map(|(name, values)| (name, values[0].clone()))
+        .collect::<Args>();
+    compile_with_args(module, &args)
+}
+
+/// Compiles a parsed module for one combination of compile-time args.
+pub fn compile_with_args(module: &Module, args: &Args) -> Result<Program, NekoError> {
+    let mut c = Compiler {
+        args: args.clone(),
+        ..Compiler::default()
+    };
     c.compile(module)?;
     Ok(c.prog)
+}
+
+/// Finds the compile-time args declared by a module, including in its
+/// imports, whether or not they are active.
+pub fn declared_args(module: &Module) -> Result<ArgValues, NekoError> {
+    fn collect(items: &[Item], out: &mut ArgValues) -> Result<(), NekoError> {
+        for item in items {
+            match item {
+                Item::Arg(a) => {
+                    let values = match &a.values {
+                        None => vec![Value::Bool(false), Value::Bool(true)],
+                        Some(e) => {
+                            let mut c = Compiler::default();
+                            let constant = find_var(e).is_none();
+                            let list = match c.expr(e).ok().filter(|_| constant) {
+                                Some(ExprSrc::Const(Value::List(l))) => l,
+                                _ => {
+                                    return Err(NekoError::new(
+                                        e.span,
+                                        "an arg's values must be a constant list, such as `[\"light\", \"dark\"]`",
+                                    ));
+                                }
+                            };
+                            let mut values: Vec<Value> = Vec::new();
+                            for v in list.iter() {
+                                if matches!(v, Value::List(_) | Value::Dict(_) | Value::Null) {
+                                    return Err(NekoError::new(
+                                        e.span,
+                                        format!("an arg's values cannot be a {}", v.type_name()),
+                                    ));
+                                }
+                                if values.contains(v) {
+                                    return Err(NekoError::new(
+                                        e.span,
+                                        format!("`{v}` is listed twice"),
+                                    ));
+                                }
+                                values.push(v.clone());
+                            }
+                            if values.is_empty() {
+                                return Err(NekoError::new(
+                                    e.span,
+                                    "an arg needs at least one value",
+                                ));
+                            }
+                            values
+                        }
+                    };
+                    match out.iter().find(|(n, _)| **n == *a.name.name) {
+                        Some((_, existing)) if *existing != values => {
+                            return Err(NekoError::new(
+                                a.name.span,
+                                format!(
+                                    "arg `@{}` is declared again with different values",
+                                    a.name.name
+                                ),
+                            ));
+                        }
+                        Some(_) => {}
+                        None => out.push((Arc::from(a.name.name.as_str()), values)),
+                    }
+                }
+                Item::Block(_, items) => collect(items, out)?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    let mut out = Vec::new();
+    collect(&module.items, &mut out)?;
+    Ok(out)
+}
+
+/// Compiles a module for every combination of its compile-time args. The
+/// first variant has every arg at its default. Combinations that compile to
+/// the same program share it.
+pub fn compile_variants(module: &Module) -> Result<Vec<(Args, Arc<Program>)>, NekoError> {
+    let declared = declared_args(module)?;
+    let count = declared
+        .iter()
+        .try_fold(1usize, |n, (_, v)| n.checked_mul(v.len()))
+        .unwrap_or(usize::MAX);
+    if count > ARG_COMBINATIONS_MAX {
+        let names = declared
+            .iter()
+            .map(|(n, v)| format!("@{n} ({})", v.len()))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(NekoError::new(
+            Span::default(),
+            format!(
+                "too many combinations of compile-time args: {count}, but at most {ARG_COMBINATIONS_MAX} are allowed ({names})"
+            ),
+        ));
+    }
+    if count > ARG_COMBINATIONS_WARN {
+        warn!(
+            "NekoMaid: {count} combinations of compile-time args will each be compiled; consider fewer args or values"
+        );
+    }
+
+    let mut variants: Vec<(Args, Arc<Program>)> = Vec::with_capacity(count);
+    for i in 0..count {
+        // Mixed radix: the first arg changes slowest, so variant 0 is all
+        // defaults.
+        let mut rest = i;
+        let mut args: Args = vec![(Arc::from(""), Value::Null); declared.len()];
+        for (j, (name, values)) in declared.iter().enumerate().rev() {
+            args[j] = (name.clone(), values[rest % values.len()].clone());
+            rest /= values.len();
+        }
+        let program = compile_with_args(module, &args).map_err(|e| {
+            if args.is_empty() {
+                return e;
+            }
+            let combo = args
+                .iter()
+                .map(|(n, v)| format!("@{n} = {}", v))
+                .collect::<Vec<_>>()
+                .join(", ");
+            NekoError::new(e.span, format!("{} (with {combo})", e.message))
+        })?;
+        let shared = variants
+            .iter()
+            .find(|(_, p)| **p == program)
+            .map(|(_, p)| p.clone());
+        variants.push((args, shared.unwrap_or_else(|| Arc::new(program))));
+    }
+    Ok(variants)
 }
 
 /// Compiles a constant expression. Used by tests.
@@ -388,6 +543,8 @@ struct Compiler {
     /// The property of the keyframe value being compiled, which enables
     /// `current` and `target`.
     keyframe_prop: Option<PropId>,
+    /// The values of the compile-time args.
+    args: Args,
 }
 
 impl Default for Compiler {
@@ -420,6 +577,7 @@ impl Default for Compiler {
             name_index: HashMap::new(),
             in_widget: false,
             keyframe_prop: None,
+            args: Vec::new(),
         };
         for p in KNOWN_PROPS {
             c.prop(p);
@@ -506,14 +664,64 @@ impl Compiler {
         NativeKind::ALL.iter().copied().find(|n| n.name() == name)
     }
 
+    /// Collects the items that are active for the compile-time args:
+    /// imports, widgets and animations whose condition holds.
+    fn active_items<'a>(
+        &mut self,
+        items: &'a [Item],
+        out: &mut Vec<&'a Item>,
+    ) -> Result<(), NekoError> {
+        for item in items {
+            match item {
+                Item::Block(cond, items) => {
+                    if self.condition_holds(cond.as_ref())? {
+                        self.active_items(items, out)?;
+                    }
+                }
+                Item::Def(d) if !self.condition_holds(d.condition.as_ref())? => {}
+                Item::Animation(a) if !self.condition_holds(a.condition.as_ref())? => {}
+                Item::Arg(_) => {}
+                Item::Import(_, _, span) => {
+                    return Err(NekoError::new(
+                        *span,
+                        "imports must be resolved before compiling",
+                    ));
+                }
+                item => out.push(item),
+            }
+        }
+        Ok(())
+    }
+
+    /// Evaluates the compile-time condition of an import, widget or
+    /// animation.
+    fn condition_holds(&mut self, cond: Option<&Expr>) -> Result<bool, NekoError> {
+        let Some(cond) = cond else {
+            return Ok(true);
+        };
+        if let Some(span) = find_var(cond) {
+            return Err(NekoError::new(
+                span,
+                "this condition is checked when the file is compiled, so it can only use compile-time args (`@name`), not variables",
+            ));
+        }
+        match self.expr(cond)? {
+            ExprSrc::Const(v) => Ok(v.truthy()),
+            ExprSrc::Dyn(_) => Err(NekoError::new(cond.span, "this condition must be constant")),
+        }
+    }
+
     /// Compiles the module.
     fn compile(&mut self, module: &Module) -> Result<(), NekoError> {
+        let mut items = Vec::new();
+        self.active_items(&module.items, &mut items)?;
+
         // Pass 1: collect names.
         // Globals, and whether each is a read-only `local`.
         let mut globals: Vec<(&VarDecl, bool)> = Vec::new();
         let mut defs: Vec<&WidgetDef> = Vec::new();
         let mut anims: Vec<&AnimationDef> = Vec::new();
-        for item in &module.items {
+        for &item in &items {
             match item {
                 Item::Var(v) | Item::Local(v) => {
                     if globals.iter().any(|(g, _)| g.name.name == v.name.name) {
@@ -576,12 +784,6 @@ impl Compiler {
                         .insert(a.name.name.clone(), anims.len() as u32);
                     anims.push(a);
                 }
-                Item::Import(_, span) => {
-                    return Err(NekoError::new(
-                        *span,
-                        "imports must be resolved before compiling",
-                    ));
-                }
                 _ => {}
             }
         }
@@ -629,7 +831,7 @@ impl Compiler {
         }
 
         // Styles and layouts in order.
-        for item in &module.items {
+        for &item in &items {
             match item {
                 Item::Style(s) => self.style(s, &[], None)?,
                 Item::Layout(l) => {
@@ -1507,6 +1709,14 @@ impl Compiler {
         parent_chain: &[SelPart],
         parent_cond: Option<&Expr>,
     ) -> Result<(), NekoError> {
+        // Styles whose condition is false for the compile-time args are left
+        // out, along with their nested styles.
+        if let Some(c) = &s.condition
+            && find_var(c).is_none()
+            && matches!(self.expr(c)?, ExprSrc::Const(ref v) if !v.truthy())
+        {
+            return Ok(());
+        }
         let mut chain = parent_chain.to_vec();
         let name = match &s.selector.widget {
             Some(w) => {
@@ -1790,6 +2000,17 @@ impl Compiler {
         }
         Ok(match &e.kind {
             ExprKind::Lit(v) => ENode::Const(v.clone()),
+            ExprKind::Arg(name) => match self.args.iter().find(|(n, _)| **n == **name) {
+                Some((_, v)) => ENode::Const(v.clone()),
+                None => {
+                    return Err(NekoError::new(
+                        e.span,
+                        format!(
+                            "unknown compile-time arg `@{name}`; declare it with `arg {name} of [...];`"
+                        ),
+                    ));
+                }
+            },
             ExprKind::Var(name) => {
                 let Some(r) = self.lookup(name) else {
                     let hint = if name == "value" {
@@ -1874,6 +2095,19 @@ fn set_flag(list: &mut Vec<bool>, id: PropId) {
         list.resize(id.0 as usize + 1, false);
     }
     list[id.0 as usize] = true;
+}
+
+/// Finds a `$variable` in an expression.
+fn find_var(e: &Expr) -> Option<Span> {
+    match &e.kind {
+        ExprKind::Var(_) => Some(e.span),
+        ExprKind::Lit(_) | ExprKind::Arg(_) => None,
+        ExprKind::List(items) | ExprKind::Call(_, items) => items.iter().find_map(find_var),
+        ExprKind::Dict(items) => items.iter().find_map(|(_, v)| find_var(v)),
+        ExprKind::Unary(_, a) | ExprKind::Field(a, _) => find_var(a),
+        ExprKind::Binary(_, a, b) | ExprKind::Index(a, b) => find_var(a).or_else(|| find_var(b)),
+        ExprKind::IfElse(c, a, b) => find_var(c).or_else(|| find_var(a)).or_else(|| find_var(b)),
+    }
 }
 
 /// Collects the outputs declared within a widget body, including those nested

@@ -545,3 +545,44 @@ fn locale_example_translates_everything() {
         ]
     );
 }
+
+#[test]
+fn compile_args_switch_programs() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+arg theme of ["light", "dark"];
+var name = "nobody";
+def badge if @theme == "light" { layout p { text: "light " + $name; } }
+def badge if @theme == "dark" { layout p { text: "DARK " + $name; } }
+layout badge;
+"#,
+    );
+    fn tree_mut(app: &mut App, tree: Entity) -> Mut<'_, NekoUITree> {
+        app.world_mut().get_mut::<NekoUITree>(tree).unwrap()
+    }
+    tree_mut(&mut app, tree).set_var("name", "Neko");
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["light Neko"]);
+
+    // Switching rebuilds from the other compiled program, keeping variables.
+    tree_mut(&mut app, tree).set_arg("theme", "dark");
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["DARK Neko"]);
+    assert_eq!(
+        tree_mut(&mut app, tree).arg("theme"),
+        Some(&Value::from("dark"))
+    );
+
+    // A value the UI does not allow keeps the current program.
+    tree_mut(&mut app, tree).set_arg("theme", "sepia");
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["DARK Neko"]);
+    assert_eq!(
+        tree_mut(&mut app, tree).arg("theme"),
+        Some(&Value::from("dark"))
+    );
+}

@@ -1,9 +1,18 @@
 // A game menu that only describes its structure: elements, classes, text and
 // the events its buttons send. Its colors, fonts, decorations, layout details
-// and animations all come from the themes in `themes/`, through the widgets
-// of `themes/kit.neko_ui`. The buttons at the bottom switch themes live.
+// and animations all come from one of the themes in `themes/`.
+//
+// `@theme` is a compile-time arg. The menu is compiled once per theme when it
+// loads, and only the chosen theme's import is part of each version. So every
+// theme defines the same widgets (`menu-screen`, `menu-frame`, `menu-title`
+// and `menu-button`) in its own way. Switching themes picks another compiled
+// version and rebuilds the menu.
 
-import "themes/kit";
+arg theme of ["arcade", "parchment", "glass"];
+
+import "themes/arcade" if @theme == "arcade";
+import "themes/parchment" if @theme == "parchment";
+import "themes/glass" if @theme == "glass";
 
 layout menu-screen {
   with menu-frame {
@@ -37,7 +46,29 @@ layout menu-screen {
       }
     }
 
-    with theme-picker;
+    // Ask the game to switch to another theme.
+    with div {
+      class theme-picker;
+
+      with button {
+        class theme-choice;
+        class active if @theme == "arcade";
+        emit { arg: "theme", value: "arcade" } on click;
+        with p { class theme-choice-label; text: "Arcade"; }
+      }
+      with button {
+        class theme-choice;
+        class active if @theme == "parchment";
+        emit { arg: "theme", value: "parchment" } on click;
+        with p { class theme-choice-label; text: "Parchment"; }
+      }
+      with button {
+        class theme-choice;
+        class active if @theme == "glass";
+        emit { arg: "theme", value: "glass" } on click;
+        with p { class theme-choice-label; text: "Glass"; }
+      }
+    }
 
     with p {
       class footer;

@@ -52,6 +52,10 @@ pub struct NekoUITree {
     pending_vars: HashMap<String, Value>,
     /// Events emitted before the asset was loaded.
     pending_events: Vec<Value>,
+    /// The requested compile-time args.
+    pub(crate) args: Vec<(String, Value)>,
+    /// The compile-time args of the current program.
+    pub(crate) built_args: Vec<(String, Value)>,
 }
 
 impl NekoUITree {
@@ -64,7 +68,39 @@ impl NekoUITree {
             engine_vars: Vec::new(),
             pending_vars: HashMap::new(),
             pending_events: Vec::new(),
+            args: Vec::new(),
+            built_args: Vec::new(),
         }
+    }
+
+    /// Sets a compile-time arg, builder style.
+    pub fn with_arg(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.set_arg(name, value);
+        self
+    }
+
+    /// Sets a compile-time arg declared with `arg`, such as the theme.
+    ///
+    /// Every combination of args is compiled when the asset loads, so this
+    /// only picks another compiled program and rebuilds the UI from it.
+    /// Variables set by the engine are kept, but the state of elements, such
+    /// as a text input's contents or running animations, starts over. A value
+    /// that the UI does not allow is ignored with a warning.
+    pub fn set_arg(&mut self, name: &str, value: impl Into<Value>) {
+        let value = value.into();
+        match self.args.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) if *v == value => return,
+            Some((_, v)) => *v = value,
+            None => self.args.push((name.to_string(), value)),
+        }
+        self.needs_build = true;
+    }
+
+    /// Returns the value of a compile-time arg set with
+    /// [`NekoUITree::set_arg`]. Args that were never set use the default
+    /// from the UI file.
+    pub fn arg(&self, name: &str) -> Option<&Value> {
+        self.args.iter().find(|(n, _)| n == name).map(|(_, v)| v)
     }
 
     /// Sets a global variable, builder style.

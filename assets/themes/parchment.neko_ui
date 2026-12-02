@@ -1,44 +1,44 @@
 // Fantasy parchment: a sheet of paper in candlelight, serif type, ink rules
 // and a wax seal. The menu unrolls when the theme is switched on.
 
-var parchment = false;
+import "base";
 
-local parchment-ink = #3b2414;
-local parchment-faded = #7a5532;
-local parchment-paper = #ecdcb4;
-local parchment-seal = #8e1b1b;
-local parchment-font = "fonts/DejaVuSerif.ttf";
+local ink = #3b2414;
+local faded = #7a5532;
+local paper = #ecdcb4;
+local seal = #8e1b1b;
+local font = "fonts/DejaVuSerif.ttf";
 
-style div +screen if $parchment { background-color: #22170f; }
+style div +screen { background-color: #22170f; }
 
-style div +frame if $parchment {
+style div +frame {
   width: 480px;
   padding: 40px;
   padding-top: 36px;
   padding-bottom: 36px;
-  background-color: $parchment-paper;
+  background-color: $paper;
   border-thickness: 6px;
   border-color: #7a5532;
   border-radius: 4px;
 }
-style div +frame-content if $parchment {
+style div +frame-content {
   row-gap: 18px;
   align-items: center;
 }
 
-style p if $parchment {
-  font: $parchment-font;
+style p {
+  font: $font;
   font-size: 18px;
-  color: $parchment-ink;
+  color: $ink;
 }
 
-style div +title-block if $parchment { align-items: center; }
+style div +title-block { align-items: center; }
 
-style div +menu-list if $parchment {
+style div +menu-list {
   row-gap: 2px;
   align-items: center;
 }
-style button +menu-button if $parchment {
+style button +menu-button {
   padding: 4px;
   padding-left: 24px;
   padding-right: 24px;
@@ -46,57 +46,57 @@ style button +menu-button if $parchment {
   border-color: #00000000;
   translate-x: 0px;
 }
-style button +menu-button +hover if $parchment {
-  border-color: $parchment-seal;
-  with p { color: $parchment-seal; }
+style button +menu-button +hover {
+  border-color: $seal;
+  with p { color: $seal; }
 }
-style p +menu-button-label if $parchment { font-size: 22px; }
+style p +menu-button-label { font-size: 22px; }
 
-style div +settings if $parchment {
+style div +settings {
   width: 80%;
   row-gap: 8px;
   padding-top: 14px;
   border-thickness-top: 1px;
   border-color: #b89a6a;
 }
-style p +setting-label if $parchment { color: $parchment-faded; }
-style slider if $parchment {
+style p +setting-label { color: $faded; }
+style slider {
   width: 180px;
   height: 3px;
   background-color: #b89a6a;
-  thumb-color: $parchment-seal;
+  thumb-color: $seal;
   thumb-size: 14px;
 }
-style checkbox if $parchment {
+style checkbox {
   width: 18px;
   height: 18px;
   border-thickness: 2px;
-  border-color: $parchment-ink;
+  border-color: $ink;
   border-radius: 2px;
 }
-style checkbox +checked if $parchment { background-color: $parchment-seal; }
+style checkbox +checked { background-color: $seal; }
 
-style button +theme-choice if $parchment {
+style button +theme-choice {
   padding: 2px;
   padding-left: 8px;
   padding-right: 8px;
   border-thickness-bottom: 2px;
   border-color: #00000000;
 }
-style button +theme-choice +active if $parchment { border-color: $parchment-seal; }
-style button +theme-choice +hover if $parchment { with p { color: $parchment-seal; } }
-style p +theme-choice-label if $parchment {
+style button +theme-choice +active { border-color: $seal; }
+style button +theme-choice +hover { with p { color: $seal; } }
+style p +theme-choice-label {
   font-size: 15px;
-  color: $parchment-faded;
+  color: $faded;
 }
 
-style p +footer if $parchment {
+style p +footer {
   font-size: 13px;
   color: #9a7a52;
 }
 
 // Plays when the theme is switched on.
-animation parchment-unroll {
+animation unroll {
   time: 0.7s;
   ease: ease-out;
 
@@ -109,7 +109,7 @@ animation parchment-unroll {
 
 // Menu buttons slide right under the pointer, and back from wherever they
 // are when it leaves.
-animation parchment-indent {
+animation indent {
   time: 0.2s;
   ease: ease-out;
 
@@ -119,7 +119,7 @@ animation parchment-indent {
   }
 }
 
-animation parchment-outdent {
+animation outdent {
   time: 0.25s;
   ease: ease-out;
 
@@ -129,7 +129,7 @@ animation parchment-outdent {
   }
 }
 
-animation parchment-seal {
+animation stamp {
   time: 0.5s;
   ease: ease-out;
 
@@ -140,7 +140,7 @@ animation parchment-seal {
   }
 }
 
-animation parchment-candle {
+animation candle {
   time: 3s;
   loop: true;
   ease: ease-in-out;
@@ -155,7 +155,7 @@ animation parchment-candle {
 
 // Warm candlelight behind the page. (UI colors blend in linear space, so
 // faint light needs a very low alpha.)
-def parchment-screen {
+def backdrop {
   layout div {
     class decoration;
     align-items: center;
@@ -166,13 +166,13 @@ def parchment-screen {
       height: 900px;
       border-radius: 450px;
 
-      on load { play parchment-candle; }
+      on load { play candle; }
     }
   }
 }
 
 // An inner rule around the page and a wax seal on its corner.
-def parchment-frame {
+def frame-decoration {
   layout div {
     class decoration;
 
@@ -195,11 +195,11 @@ def parchment-frame {
       border-radius: 29px;
       border-thickness: 3px;
       border-color: #6d1010;
-      background-color: $parchment-seal;
+      background-color: $seal;
       align-items: center;
       justify-content: center;
 
-      on load { play parchment-seal; }
+      on load { play stamp; }
 
       with p {
         font-size: 26px;
@@ -210,36 +210,75 @@ def parchment-frame {
   }
 }
 
-def parchment-rule {
+def rule {
   layout div {
     align-items: center;
     column-gap: 10px;
 
-    with div { width: 80px; height: 1px; background-color: $parchment-ink; }
-    with div { width: 8px; height: 8px; rotation: 45; background-color: $parchment-seal; }
-    with div { width: 80px; height: 1px; background-color: $parchment-ink; }
+    with div { width: 80px; height: 1px; background-color: $ink; }
+    with div { width: 8px; height: 8px; rotation: 45; background-color: $seal; }
+    with div { width: 80px; height: 1px; background-color: $ink; }
   }
 }
 
-def parchment-title {
+def menu-title {
   input text = "";
   input subtitle = "";
 
   layout div {
+    class title-block;
     flex-direction: column;
     align-items: center;
     row-gap: 8px;
 
-    with parchment-rule;
+    with rule;
     with p {
       font-size: 40px;
       text: $text;
     }
     with p {
       font-size: 16px;
-      color: $parchment-faded;
+      color: $faded;
       text: $subtitle;
     }
-    with parchment-rule;
+    with rule;
+  }
+}
+
+// The widgets the menu uses. Every theme defines these four.
+
+def menu-screen {
+  layout div {
+    class screen;
+    with backdrop;
+    output;
+  }
+}
+
+def menu-frame {
+  layout div {
+    class frame;
+    on load { play unroll; }
+
+    with frame-decoration;
+    with div {
+      class frame-content;
+      output;
+    }
+  }
+}
+
+def menu-button {
+  input text = "";
+
+  layout button {
+    class menu-button;
+    on class-added(hover) { play indent; }
+    on class-removed(hover) { play outdent; }
+
+    with p {
+      class menu-button-label;
+      text: $text;
+    }
   }
 }

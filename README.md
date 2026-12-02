@@ -118,6 +118,9 @@ cargo run --example themes
 - Several animations per element, on separate tracks.
 - Metadata properties (`meta-*`) that are never drawn but can be animated,
   for example to make numbers count instead of jumping.
+- Compile-time args (`arg theme of ["light", "dark"];`, `@theme`) with
+  conditional imports, widgets and animations. Every combination is compiled
+  when the file loads, so switching themes is instant.
 - Common CSS property names, like `position`, `text-align` and
   `border-width`.
 - UI floating in the 3D world, such as name plates and health bars, with

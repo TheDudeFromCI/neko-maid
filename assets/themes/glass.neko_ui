@@ -1,16 +1,16 @@
 // Frosted glass: a light, translucent card over slowly drifting color, with
 // soft rounded shapes and gentle motion.
 
-var glass = false;
+import "base";
 
-local glass-text = #1d2433;
-local glass-muted = #6b7487;
-local glass-accent = #4f7cff;
-local glass-font = "fonts/DejaVuSans.ttf";
+local ink = #1d2433;
+local muted = #6b7487;
+local accent = #4f7cff;
+local font = "fonts/DejaVuSans.ttf";
 
-style div +screen if $glass { background-color: #dfe6f3; }
+style div +screen { background-color: #dfe6f3; }
 
-style div +frame if $glass {
+style div +frame {
   width: 420px;
   padding: 34px;
   background-color: #ffffffa8;
@@ -18,16 +18,16 @@ style div +frame if $glass {
   border-color: #ffffff;
   border-radius: 28px;
 }
-style div +frame-content if $glass { row-gap: 22px; }
+style div +frame-content { row-gap: 22px; }
 
-style p if $glass {
-  font: $glass-font;
+style p {
+  font: $font;
   font-size: 17px;
-  color: $glass-text;
+  color: $ink;
 }
 
-style div +menu-list if $glass { row-gap: 8px; }
-style button +menu-button if $glass {
+style div +menu-list { row-gap: 8px; }
+style button +menu-button {
   padding: 12px;
   padding-left: 18px;
   border-radius: 14px;
@@ -35,58 +35,58 @@ style button +menu-button if $glass {
   translate-y: 0px;
   scale: 1;
 }
-style button +menu-button +hover if $glass {
-  background-color: $glass-accent;
+style button +menu-button +hover {
+  background-color: $accent;
   with p { color: white; }
 }
 
-style div +settings if $glass {
+style div +settings {
   row-gap: 12px;
   padding: 16px;
   border-radius: 18px;
   background-color: #ffffff66;
 }
-style p +setting-label if $glass {
+style p +setting-label {
   font-size: 15px;
-  color: $glass-muted;
+  color: $muted;
 }
-style slider if $glass {
+style slider {
   width: 180px;
   height: 6px;
   border-radius: 3px;
   background-color: #c5cfe0;
-  thumb-color: $glass-accent;
+  thumb-color: $accent;
   thumb-size: 18px;
 }
-style checkbox if $glass {
+style checkbox {
   width: 40px;
   height: 22px;
   border-radius: 11px;
   background-color: #c5cfe0;
 }
-style checkbox +checked if $glass { background-color: $glass-accent; }
+style checkbox +checked { background-color: $accent; }
 
-style button +theme-choice if $glass {
+style button +theme-choice {
   padding: 6px;
   padding-left: 14px;
   padding-right: 14px;
   border-radius: 16px;
   background-color: #ffffff80;
 }
-style button +theme-choice +active if $glass {
-  background-color: $glass-text;
+style button +theme-choice +active {
+  background-color: $ink;
   with p { color: white; }
 }
-style p +theme-choice-label if $glass { font-size: 14px; }
+style p +theme-choice-label { font-size: 14px; }
 
-style p +footer if $glass {
+style p +footer {
   font-size: 12px;
-  color: $glass-muted;
+  color: $muted;
 }
 
 // Plays when the theme is switched on. `inherit` fades the whole card,
 // contents included.
-animation glass-enter {
+animation enter {
   time: 0.5s;
   ease: ease-out;
 
@@ -98,7 +98,7 @@ animation glass-enter {
 
 // Menu buttons lift under the pointer, and settle back from wherever they are
 // when it leaves.
-animation glass-lift {
+animation lift {
   time: 0.15s;
   ease: ease-out;
 
@@ -108,7 +108,7 @@ animation glass-lift {
   }
 }
 
-animation glass-settle {
+animation settle {
   time: 0.2s;
   ease: ease-out;
 
@@ -118,7 +118,7 @@ animation glass-settle {
   }
 }
 
-animation glass-drift {
+animation drift {
   time: 8s;
   loop: true;
   ease: ease-in-out;
@@ -130,7 +130,7 @@ animation glass-drift {
   }
 }
 
-animation glass-underline {
+animation underline {
   time: 0.6s;
   ease: ease-out;
 
@@ -141,7 +141,7 @@ animation glass-underline {
   }
 }
 
-def glass-orb {
+def orb {
   input color = #ffffff;
   input size = 300px;
   input speed = 1;
@@ -153,23 +153,23 @@ def glass-orb {
     border-radius: $size / 2;
     background-color: $color;
 
-    on load { play glass-drift at $speed; }
+    on load { play drift at $speed; }
   }
 }
 
 // Soft blobs of color drifting behind the card.
-def glass-screen {
+def backdrop {
   layout div {
     class decoration;
 
-    with glass-orb { color: #7aa2ff55; size: 520px; speed: 1; left: 8%; top: -10%; }
-    with glass-orb { color: #ff9ad555; size: 440px; speed: 0.7; right: 6%; bottom: -12%; }
-    with glass-orb { color: #8af0d044; size: 320px; speed: 1.3; left: 38%; top: 46%; }
+    with orb { color: #7aa2ff55; size: 520px; speed: 1; left: 8%; top: -10%; }
+    with orb { color: #ff9ad555; size: 440px; speed: 0.7; right: 6%; bottom: -12%; }
+    with orb { color: #8af0d044; size: 320px; speed: 1.3; left: 38%; top: 46%; }
   }
 }
 
 // A thin highlight along the top edge of the card.
-def glass-frame {
+def frame-decoration {
   layout div {
     class decoration;
 
@@ -184,11 +184,12 @@ def glass-frame {
   }
 }
 
-def glass-title {
+def menu-title {
   input text = "";
   input subtitle = "";
 
   layout div {
+    class title-block;
     flex-direction: column;
     row-gap: 4px;
 
@@ -198,7 +199,7 @@ def glass-title {
     }
     with p {
       font-size: 15px;
-      color: $glass-muted;
+      color: $muted;
       text: $subtitle;
     }
     with div {
@@ -206,9 +207,47 @@ def glass-title {
       height: 3px;
       margin-top: 10px;
       border-radius: 2px;
-      background-color: $glass-accent;
+      background-color: $accent;
 
-      on load { play glass-underline; }
+      on load { play underline; }
+    }
+  }
+}
+
+// The widgets the menu uses. Every theme defines these four.
+
+def menu-screen {
+  layout div {
+    class screen;
+    with backdrop;
+    output;
+  }
+}
+
+def menu-frame {
+  layout div {
+    class frame;
+    on load { play enter; }
+
+    with frame-decoration;
+    with div {
+      class frame-content;
+      output;
+    }
+  }
+}
+
+def menu-button {
+  input text = "";
+
+  layout button {
+    class menu-button;
+    on class-added(hover) { play lift; }
+    on class-removed(hover) { play settle; }
+
+    with p {
+      class menu-button-label;
+      text: $text;
     }
   }
 }

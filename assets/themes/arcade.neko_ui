@@ -1,95 +1,94 @@
 // Neon arcade: a dark screen with sliding scanlines, sharp corners, and
 // glowing magenta and cyan that never stop moving.
 //
-// Like every theme, it only applies while its variable is on. Its constants, widgets
-// and animations are prefixed with `arcade-`, because all themes are loaded
-// side by side and their names must not collide.
+// Only one theme is compiled at a time, so every theme defines the same menu
+// widgets (at the bottom), and uses whatever names it likes for the rest.
 
-var arcade = true;
+import "base";
 
-local arcade-pink = #ff2fd0;
-local arcade-cyan = #2ff3ff;
-local arcade-yellow = #ffe066;
-local arcade-ink = #0b0221;
-local arcade-dim = #3b1d6e;
+local pink = #ff2fd0;
+local cyan = #2ff3ff;
+local yellow = #ffe066;
+local ink = #0b0221;
+local dim = #3b1d6e;
 
-style div +screen if $arcade { background-color: #07011a; }
+style div +screen { background-color: #07011a; }
 
-style div +frame if $arcade {
+style div +frame {
   width: 460px;
   padding: 30px;
   background-color: #12052ee6;
 }
-style div +frame-content if $arcade { row-gap: 22px; }
+style div +frame-content { row-gap: 22px; }
 
-style p if $arcade {
+style p {
   font-size: 18px;
-  color: $arcade-cyan;
+  color: $cyan;
 }
 
-style div +title-block if $arcade { align-items: center; }
+style div +title-block { align-items: center; }
 
-style div +menu-list if $arcade { row-gap: 10px; }
-style button +menu-button if $arcade {
+style div +menu-list { row-gap: 10px; }
+style button +menu-button {
   padding: 10px;
   padding-left: 16px;
   border-thickness: 2px;
-  border-color: $arcade-cyan;
+  border-color: $cyan;
 }
-style button +menu-button +hover if $arcade {
-  background-color: $arcade-pink;
-  border-color: $arcade-pink;
-  with p { color: $arcade-ink; }
+style button +menu-button +hover {
+  background-color: $pink;
+  border-color: $pink;
+  with p { color: $ink; }
 }
 
-style div +settings if $arcade {
+style div +settings {
   row-gap: 10px;
   padding: 12px;
   border-thickness: 2px;
-  border-color: $arcade-dim;
+  border-color: $dim;
 }
-style p +setting-label if $arcade {
+style p +setting-label {
   font-size: 15px;
-  color: $arcade-pink;
+  color: $pink;
 }
-style slider if $arcade {
+style slider {
   width: 200px;
   height: 6px;
-  background-color: $arcade-dim;
-  thumb-color: $arcade-cyan;
+  background-color: $dim;
+  thumb-color: $cyan;
   thumb-size: 16px;
   thumb-radius: 0px;
 }
-style checkbox if $arcade {
+style checkbox {
   width: 22px;
   height: 22px;
   border-thickness: 2px;
-  border-color: $arcade-cyan;
+  border-color: $cyan;
 }
-style checkbox +checked if $arcade {
-  background-color: $arcade-pink;
-  border-color: $arcade-pink;
+style checkbox +checked {
+  background-color: $pink;
+  border-color: $pink;
 }
 
-style button +theme-choice if $arcade {
+style button +theme-choice {
   padding: 6px;
   padding-left: 12px;
   padding-right: 12px;
   border-thickness: 2px;
-  border-color: $arcade-dim;
+  border-color: $dim;
 }
-style button +theme-choice +active if $arcade { border-color: $arcade-cyan; }
-style button +theme-choice +hover if $arcade { border-color: $arcade-pink; }
-style p +theme-choice-label if $arcade { font-size: 14px; }
+style button +theme-choice +active { border-color: $cyan; }
+style button +theme-choice +hover { border-color: $pink; }
+style p +theme-choice-label { font-size: 14px; }
 
-style p +footer if $arcade {
+style p +footer {
   font-size: 12px;
   color: #6b4fa0;
   justify: center;
 }
 
 // Plays when the theme is switched on.
-animation arcade-boot {
+animation boot {
   time: 0.7s;
 
   keyframes {
@@ -103,7 +102,7 @@ animation arcade-boot {
 }
 
 // A menu button under the pointer.
-animation arcade-pulse {
+animation pulse {
   time: 0.6s;
   loop: true;
   ease: ease-in-out;
@@ -115,7 +114,7 @@ animation arcade-pulse {
   }
 }
 
-animation arcade-glow {
+animation glow {
   time: 1.2s;
   loop: true;
   ease: ease-in-out;
@@ -127,7 +126,7 @@ animation arcade-glow {
   }
 }
 
-animation arcade-scan {
+animation scan {
   time: 3s;
   loop: true;
 
@@ -137,7 +136,7 @@ animation arcade-scan {
   }
 }
 
-animation arcade-title-cycle {
+animation title-cycle {
   time: 2.4s;
   loop: true;
   ease: ease-in-out;
@@ -149,7 +148,7 @@ animation arcade-title-cycle {
   }
 }
 
-animation arcade-blink {
+animation blink {
   time: 1s;
   loop: true;
 
@@ -162,7 +161,7 @@ animation arcade-blink {
 }
 
 // Scanlines over the whole screen, and a bright line sweeping down.
-def arcade-screen {
+def backdrop {
   layout div {
     class decoration;
 
@@ -182,41 +181,42 @@ def arcade-screen {
       height: 3px;
       background-color: #ff2fd040;
 
-      on load { play arcade-scan; }
+      on load { play scan; }
     }
   }
 }
 
 // A glowing outline with bracket corners.
-def arcade-frame {
+def frame-decoration {
   layout div {
     class decoration;
     border-thickness: 3px;
 
-    on load { play arcade-glow; }
+    on load { play glow; }
 
-    with arcade-corner { top: -10px; left: -10px; border-thickness-top: 4px; border-thickness-left: 4px; }
-    with arcade-corner { top: -10px; right: -10px; border-thickness-top: 4px; border-thickness-right: 4px; }
-    with arcade-corner { bottom: -10px; left: -10px; border-thickness-bottom: 4px; border-thickness-left: 4px; }
-    with arcade-corner { bottom: -10px; right: -10px; border-thickness-bottom: 4px; border-thickness-right: 4px; }
+    with corner { top: -10px; left: -10px; border-thickness-top: 4px; border-thickness-left: 4px; }
+    with corner { top: -10px; right: -10px; border-thickness-top: 4px; border-thickness-right: 4px; }
+    with corner { bottom: -10px; left: -10px; border-thickness-bottom: 4px; border-thickness-left: 4px; }
+    with corner { bottom: -10px; right: -10px; border-thickness-bottom: 4px; border-thickness-right: 4px; }
   }
 }
 
-def arcade-corner {
+def corner {
   layout div {
     position-type: absolute;
     width: 26px;
     height: 26px;
     border-thickness: 0px;
-    border-color: $arcade-cyan;
+    border-color: $cyan;
   }
 }
 
-def arcade-title {
+def menu-title {
   input text = "";
   input subtitle = "";
 
   layout div {
+    class title-block;
     flex-direction: column;
     align-items: center;
     row-gap: 10px;
@@ -225,15 +225,53 @@ def arcade-title {
       font-size: 42px;
       text: upper($text);
 
-      on load { play arcade-title-cycle; }
+      on load { play title-cycle; }
     }
 
     with p {
       font-size: 14px;
-      color: $arcade-yellow;
+      color: $yellow;
       text: "> " + upper($subtitle) + " <";
 
-      on load { play arcade-blink; }
+      on load { play blink; }
+    }
+  }
+}
+
+// The widgets the menu uses. Every theme defines these four.
+
+def menu-screen {
+  layout div {
+    class screen;
+    with backdrop;
+    output;
+  }
+}
+
+def menu-frame {
+  layout div {
+    class frame;
+    on load { play boot; }
+
+    with frame-decoration;
+    with div {
+      class frame-content;
+      output;
+    }
+  }
+}
+
+def menu-button {
+  input text = "";
+
+  layout button {
+    class menu-button;
+    on class-added(hover) { play pulse; }
+    on class-removed(hover) { play none; }
+
+    with p {
+      class menu-button-label;
+      text: $text;
     }
   }
 }

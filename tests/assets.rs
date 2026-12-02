@@ -120,9 +120,7 @@ fn themes_example_switches_themes() {
 
     let set = |app: &mut App, theme: &str| {
         let mut t = app.world_mut().get_mut::<NekoUITree>(tree).unwrap();
-        for name in ["arcade", "parchment", "glass"] {
-            t.set_var(name, name == theme);
-        }
+        t.set_arg("theme", theme);
         for _ in 0..4 {
             app.update();
         }
