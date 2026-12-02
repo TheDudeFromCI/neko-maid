@@ -596,8 +596,17 @@ fn world_ui_hp_text_counts() {
 fn example_source(file: &str, import: &str) -> String {
     let main = std::fs::read_to_string(format!("assets/{file}.neko_ui")).unwrap();
     let imported = std::fs::read_to_string(format!("assets/{import}.neko_ui")).unwrap();
-    let main = main.replace(&format!("import \"{import}\";"), "");
-    format!("{imported}\n{main}")
+    let mut main = main.replace(&format!("import \"{import}\";"), "");
+    // Built-in widgets, which have no layouts to leave out.
+    let mut builtins = String::new();
+    for name in neko_maid::asset::BUILTIN_WIDGETS {
+        let line = format!("import \"neko://{name}\";");
+        if main.contains(&line) {
+            main = main.replace(&line, "");
+            builtins += &std::fs::read_to_string(format!("src/widgets/{name}.neko_ui")).unwrap();
+        }
+    }
+    format!("{builtins}\n{imported}\n{main}")
 }
 
 #[test]
