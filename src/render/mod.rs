@@ -9,8 +9,11 @@ pub(crate) mod apply;
 pub(crate) mod input;
 
 use apply::{ElemComponents, InputText, SliderThumb, apply, spawn_native};
+use input::{NekoFocus, set_focus_state};
 
 use crate::asset::NekoMaidUI;
+use crate::compile::props::NativeKind;
+use crate::runtime::{Runtime, arena::Id};
 use crate::tree::{NekoElement, NekoEvent, NekoUITree};
 use crate::world::Neko3dUITree;
 
@@ -45,6 +48,8 @@ pub(crate) fn asset_events(
 pub(crate) fn build_trees(
     assets: Res<Assets<NekoMaidUI>>,
     mut trees: Query<(Entity, &mut NekoUITree, &mut Node, Has<Neko3dUITree>)>,
+    elements: Query<&NekoElement>,
+    mut focus: ResMut<NekoFocus>,
     mut commands: Commands,
 ) {
     for (entity, mut tree, mut node, is_3d) in &mut trees {
@@ -92,13 +97,46 @@ pub(crate) fn build_trees(
                 }
             }
         };
+        let focused_name = focus.entity.and_then(|focused| {
+            let element = elements.get(focused).ok()?;
+            if element.tree != entity {
+                return None;
+            }
+            focus.entity = None;
+            tree.runtime.as_ref()?.elems.get(element.id)?.id.clone()
+        });
         tree.built_args = tree.args.clone();
         tree.build(program);
+        if let Some(name) = focused_name
+            && let Some(rt) = tree.runtime.as_mut()
+        {
+            // Engine variables carried over by build may control whether
+            // the input exists. Restore it before processing keyboard input.
+            rt.settle();
+            if let Some(&id) = rt.named.get(&name)
+                && rt.elems[id].native == NativeKind::TextInput
+                && rt.is_enabled(id)
+            {
+                focus.entity = spawn_element(&mut commands, entity, rt, id);
+                set_focus_state(rt, id, true);
+            }
+        }
         debug!(
             "Built NekoMaid tree {entity} in {} ms.",
             t.elapsed().as_millis()
         );
     }
+}
+
+/// Spawns a realized element once and records its Bevy entities.
+fn spawn_element(commands: &mut Commands, tree: Entity, rt: &mut Runtime, id: Id) -> Option<Entity> {
+    let e = rt.elems.get_mut(id)?;
+    if e.entity.is_none() {
+        let (entity, internal) = spawn_native(commands, e.native, NekoElement { tree, id });
+        e.entity = Some(entity);
+        e.internal = internal;
+    }
+    e.entity
 }
 
 /// Advances trees and synchronizes their entities.
@@ -117,23 +155,7 @@ pub(crate) fn update_trees(
 
         // Spawn new elements.
         for id in std::mem::take(&mut rt.spawned) {
-            let Some(e) = rt.elems.get(id) else {
-                continue;
-            };
-            if e.entity.is_some() {
-                continue;
-            }
-            let (entity, internal) = spawn_native(
-                &mut commands,
-                e.native,
-                NekoElement {
-                    tree: tree_entity,
-                    id,
-                },
-            );
-            let e = &mut rt.elems[id];
-            e.entity = Some(entity);
-            e.internal = internal;
+            spawn_element(&mut commands, tree_entity, rt, id);
         }
 
         // Despawn removed elements.

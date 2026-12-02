@@ -206,7 +206,19 @@ layout p {
 
 Styles apply to all elements regardless of where the layout is in the file.
 When several styles set the same property, the one defined later in the file
-wins. Property values in styles can use global variables and the style's own
+wins, even if an earlier selector has more class conditions. For example,
+the primary button below is gray because both styles match and the gray
+rule comes last. Move the `button +primary` rule after `button` to give
+primary buttons a blue background.
+
+```nekomaid
+style button +primary { background-color: blue; }
+style button { background-color: gray; }
+
+layout button { class primary; }
+```
+
+Property values in styles can use global variables and the style's own
 `local` variables.
 
 Properties are resolved in this order, highest priority first:
@@ -319,6 +331,8 @@ What is kept:
   `value` property until that property changes.
 - Properties set by `on` blocks.
 - The shown values of properties marked [`target`](#targets).
+- Keyboard focus across rebuilds, if the same id still belongs to an enabled
+  text input in the same UI tree.
 
 Running animations are not kept, and `on load` runs again. Ids must be unique
 in a file, but different branches of a compile-time arg may reuse one. Since

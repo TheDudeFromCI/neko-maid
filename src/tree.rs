@@ -86,9 +86,8 @@ impl NekoUITree {
     ///
     /// Every combination of args is compiled when the asset loads, so this
     /// only picks another compiled program and rebuilds the UI from it.
-    /// Variables set by the engine are kept, but the state of elements, such
-    /// as a text input's contents or running animations, starts over. A value
-    /// that the UI does not allow is ignored with a warning.
+    /// Engine-set variables and named element state are kept across the
+    /// rebuild. A value that the UI does not allow is ignored with a warning.
     pub fn set_arg(&mut self, name: &str, value: impl Into<Value>) {
         let value = value.into();
         match self.args.iter_mut().find(|(n, _)| n == name) {
