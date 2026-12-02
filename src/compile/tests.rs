@@ -512,14 +512,25 @@ fn widget_state_errors() {
     assert!(err("layout div { state a = 1; }").contains("top of a `def`"));
     assert!(err("def w { input a = 1; state a = 2; layout div; }").contains("already defined"));
     assert!(err("def w { state a = $a; layout div; }").contains("depends on itself"));
-    // `set` only changes states.
+    // `set` changes states and global `var`s, and nothing else.
+    compile_src("var g = 1; def w { layout div { on load { set g = 2; } } }").unwrap();
+    compile_src("var g = 1; layout div { on load { set g = 2; } }").unwrap();
+    assert!(err("layout div { on load { set g = 2; } }").contains("unknown variable `$g`"));
+    assert!(err("local g = 1; layout div { on load { set g = 2; } }").contains("is a `local`"));
     assert!(
-        err("var g = 1; def w { layout div { on load { set g = 2; } } }").contains("not a `state`")
+        err("def w { input i = 1; layout div { on load { set i = 2; } } }")
+            .contains("cannot be changed")
     );
-    assert!(err("layout div { on load { set g = 2; } }").contains("not a `state`"));
+    assert!(
+        err("layout div { local l = 1; on load { set l = 2; } }").contains("cannot be changed")
+    );
+    assert!(
+        err("layout div for local x of [1] { on load { set x = 2; } }")
+            .contains("cannot be changed")
+    );
     // Children given to a widget cannot reach its states.
     assert!(
         err("def w { state s = 1; layout div { output; } } layout w { with div { on load { set s = 2; } } }")
-            .contains("not a `state`")
+            .contains("unknown variable `$s`")
     );
 }

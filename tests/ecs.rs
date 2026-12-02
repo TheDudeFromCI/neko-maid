@@ -936,3 +936,49 @@ fn drag_scrolling_is_opt_in() {
         assert_eq!(scroll_y(&app, pane), expected, "drag-scroll: {drag}");
     }
 }
+
+#[test]
+fn globals_changed_by_set_survive_hot_reload() {
+    let mut app = app();
+    let source = r#"
+var clicks = 0;
+layout button {
+  on click { set clicks = $clicks + 1; }
+  with p { text: $clicks; }
+}
+"#;
+    let tree = spawn(&mut app, source);
+    let button = app
+        .world_mut()
+        .query_filtered::<Entity, (With<NekoElement>, Without<Text>)>()
+        .single(app.world())
+        .unwrap();
+    for _ in 0..2 {
+        point_at(&mut app, Some(button));
+        mouse(&mut app, true);
+        mouse(&mut app, false);
+    }
+    assert_eq!(texts(&mut app, tree), vec!["2"]);
+
+    let asset_id = app.world().get::<NekoUITree>(tree).unwrap().asset().id();
+    let edited = source.replace(
+        "with p { text: $clicks; }",
+        "with p { text: \"x\" + $clicks; }",
+    );
+    app.world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .insert(asset_id, NekoMaidUI::from_source(&edited).unwrap())
+        .unwrap();
+    app.world_mut()
+        .write_message(AssetEvent::Modified { id: asset_id });
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["x2"]);
+    assert_eq!(
+        app.world()
+            .get::<NekoUITree>(tree)
+            .unwrap()
+            .get_var("clicks"),
+        Some(&Value::from(2))
+    );
+}

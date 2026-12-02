@@ -515,6 +515,9 @@ pub(crate) struct Runtime {
     pub prop_fires: usize,
     /// Widget states changed by `set` this update.
     pub state_sets: usize,
+    /// The slots of global variables that `set` changed, which are kept
+    /// across rebuilds like the ones the engine sets.
+    pub set_globals: HashSet<u16>,
     /// Events for the engine.
     pub outgoing: Vec<OutgoingEvent>,
     /// Evaluation errors that were already reported.
@@ -576,6 +579,7 @@ impl Runtime {
             prop_checks: Vec::new(),
             prop_fires: 0,
             state_sets: 0,
+            set_globals: HashSet::new(),
             outgoing: Vec::new(),
             reported: HashSet::new(),
         };

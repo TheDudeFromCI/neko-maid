@@ -1680,21 +1680,7 @@ impl Compiler {
                         ActionTpl::Emit(value, cond)
                     }
                     Action::SetState(name, value) => {
-                        let r = self.lookup(&name.name).filter(|r| {
-                            matches!(
-                                self.prog.frames[r.frame as usize].slots.get(r.slot as usize),
-                                Some(SlotDef::State(_))
-                            )
-                        });
-                        let Some(r) = r else {
-                            return Err(NekoError::new(
-                                name.span,
-                                format!(
-                                    "`{}` is not a `state` of this widget; `set` can only change a `state` declared in the `def` it is written in",
-                                    name.name
-                                ),
-                            ));
-                        };
+                        let r = self.settable(name)?;
                         ActionTpl::SetState(r, self.expr(value)?)
                     }
                 });
@@ -2049,6 +2035,41 @@ impl Compiler {
             }
         }
         None
+    }
+
+    /// Resolves the target of `set`: a `state` of the enclosing widget, or a
+    /// global `var`, as `$name` would.
+    fn settable(&self, name: &Ident) -> Result<VarRef, NekoError> {
+        let n = &name.name;
+        let Some(r) = self.lookup(n) else {
+            return Err(NekoError::new(
+                name.span,
+                format!("unknown variable `${n}`"),
+            ));
+        };
+        let slot = self.prog.frames[r.frame as usize]
+            .slots
+            .get(r.slot as usize);
+        if matches!(slot, Some(SlotDef::State(_))) {
+            return Ok(r);
+        }
+        if self.scopes.first().is_some_and(|g| g.frame == r.frame) {
+            if self.prog.global_index.contains_key(n.as_str()) {
+                return Ok(r);
+            }
+            return Err(NekoError::new(
+                name.span,
+                format!(
+                    "`${n}` is a `local`, which cannot be changed; declare it with `var` to change it with `set`"
+                ),
+            ));
+        }
+        Err(NekoError::new(
+            name.span,
+            format!(
+                "`${n}` cannot be changed; `set` only changes a widget's `state`s and global `var`s"
+            ),
+        ))
     }
 
     /// Compiles an expression.

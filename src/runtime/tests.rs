@@ -1610,3 +1610,91 @@ fn endless_mutual_widget_recursion_stops() {
     assert_eq!(texts(&r), ["a1", "b2", "a3"]);
     assert!(r.reported.is_empty());
 }
+
+#[test]
+fn set_changes_global_vars() {
+    let mut r = rt(r#"
+var dirty = false;
+
+def custom-checkbox {
+  input value = false;
+  layout checkbox {
+    value: $value;
+    on change { set dirty = true; }
+  }
+}
+
+layout div {
+  with custom-checkbox;
+  with custom-checkbox;
+  with custom-checkbox;
+  with p { text: if $dirty then "unsaved" else "saved"; }
+}
+"#);
+    let boxes: Vec<Id> = elems(&r)
+        .into_iter()
+        .filter(|e| r.elems[*e].native == NativeKind::Checkbox)
+        .collect();
+    assert_eq!(boxes.len(), 3);
+    assert_eq!(texts(&r), ["saved"]);
+
+    // Any of the checkboxes marks the settings as changed.
+    r.set_intrinsic(boxes[1], Value::Bool(true));
+    r.update(0.0);
+    assert_eq!(texts(&r), ["unsaved"]);
+    assert_eq!(
+        r.get_global(r.program.global_index["dirty"]),
+        Some(&Value::Bool(true))
+    );
+
+    // The engine saves and resets it; the last change wins.
+    set(&mut r, "dirty", false);
+    assert_eq!(texts(&r), ["saved"]);
+    r.set_intrinsic(boxes[2], Value::Bool(true));
+    r.update(0.0);
+    assert_eq!(texts(&r), ["unsaved"]);
+}
+
+#[test]
+fn set_prefers_a_widget_state_over_a_global() {
+    let mut r = rt(r#"
+var count = 100;
+def counter {
+  state count = 0;
+  layout button {
+    on click { set count = $count + 1; }
+    with p { text: $count; }
+  }
+}
+layout div {
+  with counter;
+  with p { text: $count; }
+}
+"#);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), ["1", "100"]);
+}
+
+#[test]
+fn docs_volume_sliders_example() {
+    let mut r = rt(r#"
+var music = 0.5;
+var sfx = 0.5;
+def volume-slider { layout slider { min: 0; max: 1; } }
+layout div {
+  with volume-slider { value: $music; on changed local v { set music = $v; } }
+  with volume-slider { value: $sfx;   on changed local v { set sfx = $v; } }
+}
+"#);
+    let sliders = elems(&r);
+    let (music, sfx) = (sliders[1], sliders[2]);
+    r.set_intrinsic(sfx, Value::Number(0.25));
+    r.update(0.0);
+    let get_var = |r: &Runtime, n: &str| r.get_global(r.program.global_index[n]).cloned();
+    assert_eq!(get_var(&r, "sfx"), Some(Value::Number(0.25)));
+    assert_eq!(get_var(&r, "music"), Some(Value::Number(0.5)));
+    r.set_intrinsic(music, Value::Number(1.0));
+    r.update(0.0);
+    assert_eq!(get_var(&r, "music"), Some(Value::Number(1.0)));
+}

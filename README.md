@@ -100,8 +100,9 @@ cargo run --example widgets
 ### Features
 
 - Layouts, nested elements and global style guides with class selectors.
-- Global variables set from the engine, plus local variables and
-  expressions with lists, dicts, math, conditions and builtin functions.
+- Global variables set from the engine, and by the UI with `set`, plus local
+  variables and expressions with lists, dicts, math, conditions and builtin
+  functions.
 - Reusable widgets with inputs, named outputs, and `state` that the
   widget's own `on` blocks can change with `set`, and that follows the
   variables given to it, so the engine can change it too.

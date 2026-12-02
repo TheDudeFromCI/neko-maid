@@ -101,8 +101,9 @@ them are reported as compile errors.
 
 ## Variables
 
-All variables are read only inside of NekoMaid. They are referenced with `$`.
-Variable names may contain dashes, so write `$a - $b` with spaces.
+Variables are referenced with `$`. Variable names may contain dashes, so
+write `$a - $b` with spaces. Most variables are read only: only global `var`s
+and widget [`state`s](#state) can be changed, with `set` in `on` blocks.
 
 ### Global variables
 
@@ -112,8 +113,56 @@ time. The value given is the default.
 ```nekomaid
 var scale = 1.0;
 var player = { name: "Neko", hp: 10 };
-var doubled = $scale * 2;   // recomputed when $scale changes, unless the engine sets it
+var doubled = $scale * 2;   // recomputed when $scale changes, unless it is set
 ```
+
+The UI can change them too, with `set <name> = <value>;` in an `on` block,
+anywhere in the file, including inside widgets. Whichever changed a variable
+last wins, the engine or `set`, and the value is kept when the file is hot
+reloaded. This is useful for state the whole UI shares, such as whether any
+setting changed since the last save:
+
+```nekomaid
+var dirty = false;
+
+def setting-checkbox {
+  layout checkbox {
+    on changed { set dirty = true; }
+  }
+}
+
+layout div {
+  with setting-checkbox;
+  with setting-checkbox;
+  with p { text: if $dirty then "Unsaved changes" else "Saved"; }
+}
+```
+
+```rust
+// After saving, the engine marks the settings as saved again. The next
+// change to any checkbox sets it back to true.
+tree.set_var("dirty", false);
+```
+
+A widget that sets a global needs the file it is used in to declare it,
+just like a widget that reads one. When each use of a widget should change a
+different variable, such as the music and the sound effects volume, set it
+where the widget is used instead:
+
+```nekomaid
+var music = 0.5;
+var sfx = 0.5;
+
+def volume-slider { layout slider { min: 0; max: 1; } }
+
+layout div {
+  with volume-slider { value: $music; on changed local v { set music = $v; } }
+  with volume-slider { value: $sfx;   on changed local v { set sfx = $v; } }
+}
+```
+
+The engine does not hear about changes made with `set`. Read them with
+`NekoUITree::get_var` when needed, or `emit` an event as well.
 
 ### Top level local variables
 
@@ -453,9 +502,8 @@ logged, so a widget that uses itself without stopping does not hang the game.
 
 ### State
 
-Variables are read only, so on their own, the elements of a widget cannot
-remember anything. A `state` is a variable of a widget that `on` blocks inside
-the widget can change with `set`. It lets the elements of a widget act
+A `state` is a variable of each use of a widget, that `on` blocks inside the
+widget can change with `set`. It lets the elements of a widget act
 together, such as buttons that change a number shown next to them:
 
 ```nekomaid
@@ -483,8 +531,9 @@ layout div {
 ```
 
 States are declared at the top of a `def`, next to its inputs, and every use
-of the widget has its own. `set` can only be used in `on` blocks inside the
-widget's `def`, and only on that widget's states. Children given to the
+of the widget has its own. Only `on` blocks inside the widget's `def` can
+`set` its states. When a state and a global variable have the same name,
+`$name` and `set name` inside the widget mean the state. Children given to the
 widget from outside cannot see or set them, just like its inputs and locals.
 
 #### Where the value comes from
@@ -745,7 +794,7 @@ on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
   play <animation> [for <time>] [at <speed>] [loop <count>] [continue] [and play ...] [then play ... | then emit ...];
   emit <value> [if <condition>];
-  set <state> = <value>;          // only inside a widget's `def`
+  set <variable> = <value>;       // a global `var`, or a `state` of the widget
 }
 ```
 

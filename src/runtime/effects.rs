@@ -127,6 +127,8 @@ impl Runtime {
                     let Some(cell) = self.lookup(t.frame, r.frame, r.slot) else {
                         continue;
                     };
+                    let global =
+                        self.frames[self.global_frame].slots.get(r.slot as usize) == Some(&cell);
                     if self.cells.get(cell).is_some_and(|c| c.value == v) {
                         continue;
                     }
@@ -136,6 +138,9 @@ impl Runtime {
                             "more than {MAX_STATE_SETS} `set`s in one frame; is an `on` block setting a state that triggers it again?"
                         ));
                         continue;
+                    }
+                    if global {
+                        self.set_globals.insert(r.slot);
                     }
                     self.set_source(cell, v);
                 }

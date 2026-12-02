@@ -215,11 +215,7 @@ impl NekoUITree {
         // Carry over variables from the previous program.
         let mut carried: Vec<(String, Value)> = Vec::new();
         if let Some(old) = &self.runtime {
-            for (slot, v) in self.engine_vars.iter().enumerate() {
-                if let Some(v) = v {
-                    carried.push((old.program.globals[slot].to_string(), v.clone()));
-                }
-            }
+            carried.extend(self.changed_vars(old));
         }
         carried.extend(self.pending_vars.drain());
 
@@ -249,14 +245,26 @@ impl NekoUITree {
     pub(crate) fn clear(&mut self) {
         if let Some(mut old) = self.runtime.take() {
             self.saved_elems.extend(old.take_saved());
-            for (slot, v) in self.engine_vars.iter().enumerate() {
-                if let Some(v) = v {
-                    self.pending_vars
-                        .insert(old.program.globals[slot].to_string(), v.clone());
-                }
+            for (name, v) in self.changed_vars(&old) {
+                self.pending_vars.insert(name, v);
             }
         }
         self.engine_vars.clear();
+    }
+
+    /// The global variables that the engine or `set` changed, with their
+    /// current values, whichever changed them last.
+    fn changed_vars(&self, rt: &Runtime) -> Vec<(String, Value)> {
+        (0..rt.program.globals.len())
+            .filter(|&slot| {
+                self.engine_vars.get(slot).is_some_and(Option::is_some)
+                    || rt.set_globals.contains(&(slot as u16))
+            })
+            .filter_map(|slot| {
+                let v = rt.get_global(slot as u16)?.clone();
+                Some((rt.program.globals[slot].to_string(), v))
+            })
+            .collect()
     }
 }
 
