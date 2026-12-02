@@ -1,0 +1,105 @@
+var ink = #0c151b;
+var panel = #101e26;
+var line = #2d444d;
+var paper = #eef3e8;
+var muted = #a1b6b9;
+var accent = #83edca;
+
+style p {
+  font: "fonts/DejaVuSans.ttf";
+  font-size: 16px;
+  color: $paper;
+}
+
+style p +label { font-size: 12px; color: $accent; }
+style p +muted { color: $muted; }
+style p +detail { font-size: 13px; color: $muted; }
+style p +heading { font-size: 27px; }
+style p +title {
+  font: "fonts/DejaVuSerif.ttf";
+  font-size: 58px;
+  line-break: nowrap;
+}
+
+style div +stack { flex-direction: column; row-gap: 12px; }
+style div +row { align-items: center; justify-content: space-between; }
+style div +divider { height: 1px; width: 100%; background-color: $line; }
+
+style button +menu-action {
+  min-height: 48px;
+  width: 100%;
+  padding-left: 15px;
+  padding-right: 15px;
+  align-items: center;
+  justify-content: space-between;
+  background-color: $panel;
+  border-width: 1px;
+  border-color: $line;
+  border-radius: 4px;
+}
+style button +menu-action +hover { background-color: #1e343c; border-color: $accent; }
+style button +menu-action +primary { background-color: $accent; border-color: $accent; }
+style button +menu-action +primary +hover { background-color: #b3ffe6; }
+style button +menu-action +down { background-color: #62ad99; }
+
+style slider {
+  width: 100%;
+  height: 9px;
+  background-color: $line;
+  thumb-size: 18px;
+  thumb-color: $accent;
+  border-radius: 5px;
+}
+style slider +hover { thumb-color: $paper; }
+
+style text-input {
+  width: 100%;
+  height: 38px;
+  padding-left: 10px;
+  padding-top: 8px;
+  background-color: $ink;
+  border-width: 1px;
+  border-color: $line;
+  border-radius: 4px;
+  color: $paper;
+  font: "fonts/DejaVuSans.ttf";
+  font-size: 14px;
+  placeholder-color: $muted;
+}
+style text-input +focused { border-color: $accent; }
+
+style checkbox {
+  width: 25px;
+  height: 25px;
+  align-items: center;
+  justify-content: center;
+  border-width: 1px;
+  border-color: $accent;
+  border-radius: 4px;
+}
+style checkbox +checked { background-color: $accent; }
+
+def menu-button {
+  input label = "Continue";
+  input prominent = false;
+
+  layout button {
+    class menu-action;
+    class primary if $prominent;
+
+    with p {
+      text: $label;
+      color: if $prominent then $ink else $paper;
+    }
+    with p {
+      text: "→";
+      color: if $prominent then $ink else $accent;
+    }
+  }
+}
+
+style div +orbit {
+  position: absolute;
+  border-width: 1px;
+  border-color: #578982;
+}

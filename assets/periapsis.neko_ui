@@ -1,0 +1,304 @@
+import "periapsis/theme";
+
+var screen = "home";
+var signal = 0.70;
+var grid = true;
+var callsign = "";
+
+local flight-plan = [
+  { code: "01", name: "Relay station", x: 35px, y: 96px },
+  { code: "02", name: "Transfer burn", x: 290px, y: 100px },
+  { code: "03", name: "Terminator pass", x: 220px, y: 282px },
+];
+
+animation station-pulse {
+  time: 2s;
+  loop: true;
+  ease: ease-in-out;
+  keyframes {
+    0% { scale: 1; }
+    50% { scale: 1.7; }
+    100% { scale: 1; }
+  }
+}
+
+layout div {
+  width: 100%;
+  height: 100%;
+  padding: 4%;
+  flex-direction: column;
+  background-color: $ink;
+
+  with div {
+    class row;
+    padding-bottom: 15px;
+    border-bottom-width: 1px;
+    border-color: $line;
+
+    with p { class label; text: "PERIAPSIS  /  FLIGHT TERMINAL"; }
+    with p { class detail; text: "KHEPRI SYSTEM"; }
+  }
+
+  with div {
+    flex-grow: 1;
+    min-height: 0px;
+    align-items: center;
+    column-gap: 5%;
+
+    with div {
+      class stack;
+      width: 36%;
+      flex-shrink: 0;
+      row-gap: 23px;
+
+      with div if $screen == "home" {
+        class stack;
+
+        with p { class label; text: "ORBITAL EXPLORATION"; }
+        with p { class title; text: "Periapsis"; }
+        with p {
+          class muted;
+          text: "Chart a low orbit around Khepri and follow the relay signal across the night side.";
+        }
+      }
+
+      with div if $screen == "home" {
+        class stack;
+
+        with menu-button {
+          label: "File flight plan";
+          prominent: true;
+          emit "launch" on click;
+        }
+        with menu-button {
+          label: "Settings";
+          emit "settings" on click;
+        }
+        with menu-button {
+          label: "Quit";
+          emit "quit" on click;
+        }
+      }
+
+      with div if $screen == "settings" {
+        class stack;
+        row-gap: 17px;
+
+        with p { class heading; text: "Terminal settings"; }
+
+        with div {
+          class stack;
+
+          with div {
+            class row;
+
+            with p { text: "Signal intensity"; }
+            with p { class label; text: fixed($signal * 100, 0) + "%"; }
+          }
+          with slider {
+            min: 0;
+            max: 1;
+            step: 0.05;
+            value: $signal;
+            emit { signal: $value } on changed;
+          }
+        }
+
+        with div {
+          class row;
+
+          with p { text: "Navigation grid"; }
+          with checkbox {
+            value: $grid;
+            class checked if $value;
+            emit { grid: $value } on changed;
+
+            with p if $value { text: "✓"; color: $ink; }
+          }
+        }
+
+        with div {
+          class stack;
+          row-gap: 6px;
+
+          with p { text: "Pilot callsign"; }
+          with text-input {
+            // Leave value under the widget's control to exercise named state.
+            id pilot-callsign;
+            placeholder: "Enter callsign";
+            max-length: 16;
+            emit { callsign: $value } on changed;
+          }
+        }
+
+        with menu-button {
+          label: "Back to title";
+          emit "home" on click;
+        }
+      }
+
+      with div if $screen == "flight" {
+        class stack;
+
+        with p { class label; text: "KHEPRI LOW ORBIT"; }
+        with p { class heading; text: "Flight plan filed"; }
+        with p {
+          class muted;
+          text: (if trim($callsign) == "" then "Pilot" else trim($callsign))
+            + ", your relay approach is cleared.";
+        }
+        with div { class divider; }
+        with div for local leg of $flight-plan {
+          class row;
+
+          with p { class label; text: $leg.code; }
+          with p { text: $leg.name; }
+        }
+        with menu-button {
+          label: "Back to title";
+          emit "home" on click;
+        }
+      }
+    }
+
+    with div {
+      class stack;
+      flex-grow: 1;
+      min-width: 0px;
+      height: 100%;
+      max-height: 480px;
+      background-color: $panel;
+      border-width: 1px;
+      border-color: $line;
+      border-radius: 6px;
+      padding: 18px;
+
+      with div {
+        class row;
+
+        with p { class label; text: "LIVE NAVIGATION"; }
+        with p { class detail; text: "KHEPRI LOW ORBIT"; }
+      }
+
+      with div {
+        flex-grow: 1;
+        min-height: 0px;
+        position: relative;
+        justify-content: center;
+        align-items: center;
+        overflow: clip;
+        background-color: #0a171e;
+        border-width: 1px;
+        border-color: $line;
+
+        with div for local i of 1..10 if $grid {
+          position: absolute;
+          left: $i * 10%;
+          width: 1px;
+          height: 100%;
+          background-color: #20323a;
+        }
+        with div for local i of 1..8 if $grid {
+          position: absolute;
+          top: $i * 12.5%;
+          width: 100%;
+          height: 1px;
+          background-color: #20323a;
+        }
+
+        with div {
+          position: absolute;
+          width: 360px;
+          height: 320px;
+
+          with div for local ring of [240px, 290px, 320px] {
+            class orbit;
+            width: $ring;
+            height: $ring;
+            border-radius: $ring / 2;
+            left: (360px - $ring) / 2;
+            top: (320px - $ring) / 2;
+            opacity: $signal;
+          }
+
+          with div {
+            position: absolute;
+            left: 109px;
+            top: 89px;
+            width: 142px;
+            height: 142px;
+            border-radius: 71px;
+            border-width: 1px;
+            border-color: #dda776;
+            background-color: #9b5945;
+          }
+          with div {
+            position: absolute;
+            left: 125px;
+            top: 91px;
+            width: 126px;
+            height: 138px;
+            border-radius: 70px;
+            background-color: #53373a;
+          }
+          with div {
+            position: absolute;
+            left: 141px;
+            top: 119px;
+            width: 105px;
+            height: 24px;
+            border-radius: 17px;
+            background-color: #7b4c47;
+            rotation: -12deg;
+          }
+          with p {
+            class label;
+            position: absolute;
+            left: 153px;
+            top: 151px;
+            color: #ffe0bf;
+            text: "KHEPRI";
+          }
+
+          with div for local leg of $flight-plan {
+            position: absolute;
+            left: $leg.x;
+            top: $leg.y;
+            align-items: center;
+            column-gap: 6px;
+
+            with div {
+              width: 8px;
+              height: 8px;
+              border-radius: 4px;
+              background-color: $accent;
+              opacity: $signal;
+              on load { play station-pulse; }
+            }
+            with p { class label; text: $leg.code; }
+          }
+        }
+      }
+
+      with div {
+        class row;
+
+        with p { class detail; text: "01 RELAY  /  02 TRANSFER  /  03 PASS"; }
+        with p { class detail; text: if $grid then "GRID ON" else "GRID OFF"; }
+      }
+    }
+  }
+
+  with div {
+    class row;
+    padding-top: 15px;
+    border-top-width: 1px;
+    border-color: $line;
+
+    with p { class detail; text: "RELAY STATION 01"; }
+    with p {
+      class detail;
+      text: if $screen == "flight" then "FLIGHT PLAN FILED" else "AWAITING DEPARTURE";
+    }
+  }
+}
