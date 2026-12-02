@@ -830,6 +830,23 @@ layout div {
     step(&mut app);
     push(&mut app);
     assert_eq!(scroll_y(&mut app), 0.0);
+
+    // `false` stops following: the scroll position stays where it is.
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("edge", false);
+    step(&mut app);
+    app.world_mut().write_message(MouseWheel {
+        unit: MouseScrollUnit::Pixel,
+        x: 0.0,
+        y: -40.0,
+        window,
+    });
+    step(&mut app);
+    assert_eq!(scroll_y(&mut app), 40.0);
+    push(&mut app);
+    assert_eq!(scroll_y(&mut app), 40.0);
 }
 
 #[test]
@@ -888,4 +905,40 @@ layout div {
     assert_eq!(clip, Rect::new(0.0, 0.0, 200.0, 100.0));
     assert!(node.y > 100.0);
     assert_eq!(at.y + node.y / 2.0, 100.0);
+}
+
+#[test]
+fn text_areas_stop_following_with_scroll_follow_false() {
+    use bevy::input::keyboard::{Key, KeyboardInput};
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout text-input {
+  position: absolute;
+  multiline: true;
+  scroll-follow: false;
+  width: 200px;
+  height: 100px;
+  font-size: 16px;
+}
+"#,
+    );
+    move_to(&mut app, 100.0, 50.0);
+    click(&mut app);
+    let window = window(&mut app);
+    for key in (0..12).flat_map(|_| [Key::Character("a".into()), Key::Enter]) {
+        let text = (key != Key::Enter).then(|| "a".into());
+        app.world_mut().write_message(KeyboardInput {
+            key_code: KeyCode::KeyA,
+            logical_key: key,
+            state: ButtonState::Pressed,
+            text,
+            repeat: false,
+            window,
+        });
+        step(&mut app);
+    }
+    // Still scrolls, but stays at the top.
+    assert_eq!(scroll_y(&mut app), 0.0);
 }

@@ -730,7 +730,8 @@ A `text-input` with `multiline: true` is a text area: Enter starts a new
 line, text wraps at the input's width (set `line-break` to change how), and
 Ctrl+Enter (Cmd+Enter on macOS) submits. In a single line input, Enter
 submits. Text that does not fit scrolls, keeping the end of the text, where
-the cursor is, in view, unless the text area's `overflow` is set.
+the cursor is, in view, unless the text area's `overflow` is set. (It acts
+as if `scroll-follow: bottom` were set; `scroll-follow: false` stops it.)
 
 ```nekomaid
 layout slider {
@@ -1339,7 +1340,7 @@ style div +log {
 `scroll-follow` scrolls to an edge whenever the content grows along it:
 `bottom` for a log or chat whose newest lines come last, `top` for a list
 whose newest items come first, and `left` or `right` for content that grows
-sideways. It also starts there.
+sideways. It also starts there. `false` or `none` turns it off.
 
 ```nekomaid
 layout div {

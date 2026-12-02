@@ -39,7 +39,7 @@ def scroll-pane {
   input drag = false;
   // Scrolls to this edge when content is added: `bottom` for a log or chat
   // whose new lines come last, `top` for a list whose newest items come
-  // first, or `null` to stay where the user scrolled.
+  // first, or `null` or `false` to stay where the user scrolled.
   input follow = null;
 
   layout div {

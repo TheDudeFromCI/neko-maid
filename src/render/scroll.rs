@@ -562,11 +562,22 @@ pub(crate) fn follow_content(
                     .resolve(el.id, props::MULTILINE)
                     .is_some_and(Value::truthy)
         });
-        let Some(edge) = runtime
-            .and_then(|rt| rt.resolve(el.id, props::SCROLL_FOLLOW))
-            .and_then(Value::as_str)
-            .or(text_area.then_some("bottom"))
-        else {
+        // `false` and `none` turn following off, even for text areas.
+        let edge = match runtime.and_then(|rt| rt.resolve(el.id, props::SCROLL_FOLLOW)) {
+            Some(Value::Bool(false)) => None,
+            Some(v) => match v.as_str() {
+                Some("none") => None,
+                Some(edge) => Some(edge),
+                None => {
+                    warn_once!(
+                        "NekoMaid: cannot use {v} as scroll-follow; expected top, bottom, left, right, none or false"
+                    );
+                    None
+                }
+            },
+            None => text_area.then_some("bottom"),
+        };
+        let Some(edge) = edge else {
             if follow.is_some() {
                 commands.entity(entity).remove::<ScrollFollow>();
             }
@@ -577,10 +588,9 @@ pub(crate) fn follow_content(
             "bottom" => (1, true),
             "left" => (0, false),
             "right" => (0, true),
-            "none" => continue,
             other => {
                 warn_once!(
-                    "NekoMaid: unknown scroll-follow `{other}`; expected top, bottom, left, right or none"
+                    "NekoMaid: unknown scroll-follow `{other}`; expected top, bottom, left, right, none or false"
                 );
                 continue;
             }
