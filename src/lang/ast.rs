@@ -102,6 +102,8 @@ pub enum BodyItem {
     Child(LayoutNode),
     /// `output [name];`
     Output(Option<Ident>, Span),
+    /// `id name;` A unique name, under which the element's state is kept.
+    Id(Ident),
     /// `on trigger ... { }`
     On(Trigger),
     /// `emit expr on interaction [if expr];`

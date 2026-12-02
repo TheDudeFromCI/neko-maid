@@ -29,6 +29,8 @@ struct Fwd {
     levels: SmallVec<[Level; 1]>,
     /// The shared `$value` cell.
     intrinsic: Option<Id>,
+    /// The `id`, from the outermost widget usage that gives one.
+    id: Option<Arc<str>>,
 }
 
 impl Runtime {
@@ -354,6 +356,9 @@ impl Runtime {
             });
         }
         fwd.names.push(tpl.name);
+        if fwd.id.is_none() {
+            fwd.id = tpl.id.clone();
+        }
 
         match tpl.kind {
             ElemKind::Widget(w) => {
@@ -463,6 +468,7 @@ impl Runtime {
             .collect();
 
         let elem = self.elems.insert(Elem {
+            id: None,
             entity: None,
             internal: None,
             native,
@@ -564,6 +570,22 @@ impl Runtime {
         }
         for p in props {
             self.mark_prop_dirty(elem, p);
+        }
+
+        // Named elements get back the state they had before they were last
+        // destroyed or rebuilt.
+        if let Some(id) = fwd.id {
+            if self.named.contains_key(&id) {
+                self.report(format!(
+                    "the id `{id}` is used by more than one element; only the first keeps its state"
+                ));
+            } else {
+                self.named.insert(id.clone(), elem);
+                self.elems[elem].id = Some(id.clone());
+                if let Some(state) = self.saved.remove(&id) {
+                    self.restore_elem_state(elem, state);
+                }
+            }
         }
 
         // Triggers.
@@ -677,6 +699,13 @@ impl Runtime {
                 self.insts.remove(i);
             }
             Owned::Elem(e) => {
+                if let Some(id) = self.elems.get(e).and_then(|el| el.id.clone())
+                    && self.named.get(&id) == Some(&e)
+                {
+                    let state = self.elem_state(e);
+                    self.saved.insert(id.clone(), state);
+                    self.named.remove(&id);
+                }
                 if let Some(el) = self.elems.remove(e)
                     && let Some(ent) = el.entity
                 {

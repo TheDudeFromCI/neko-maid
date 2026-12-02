@@ -92,6 +92,8 @@ pub(crate) struct ElemTpl {
     pub frame: Option<u32>,
     /// The slot of `$value` within the body frame, if any.
     pub intrinsic_slot: Option<u16>,
+    /// The element's `id`. For widget usages, it is forwarded to the root.
+    pub id: Option<Arc<str>>,
     /// Properties. For widget usages, these are the forwarded properties.
     pub fields: Vec<(PropId, ExprSrc)>,
     /// The fields marked `inherit`.
@@ -545,6 +547,10 @@ struct Compiler {
     keyframe_prop: Option<PropId>,
     /// The values of the compile-time args.
     args: Args,
+    /// The element ids used so far.
+    ids: Vec<String>,
+    /// How many `for` loops the element being compiled is in.
+    loop_depth: u32,
 }
 
 impl Default for Compiler {
@@ -578,6 +584,8 @@ impl Default for Compiler {
             in_widget: false,
             keyframe_prop: None,
             args: Vec::new(),
+            ids: Vec::new(),
+            loop_depth: 0,
         };
         for p in KNOWN_PROPS {
             c.prop(p);
@@ -1022,6 +1030,12 @@ impl Compiler {
                         "outputs must be inside the widget's layout",
                     ));
                 }
+                BodyItem::Id(name) => {
+                    return Err(NekoError::new(
+                        name.span,
+                        "widget definitions cannot have an `id`; give the `id` where the widget is used instead",
+                    ));
+                }
                 BodyItem::On(t) => {
                     return Err(NekoError::new(
                         t.span,
@@ -1175,6 +1189,9 @@ impl Compiler {
             None => None,
         };
 
+        if pushed {
+            self.loop_depth += 1;
+        }
         let result = (|| {
             let condition = match &l.condition {
                 Some(c) => Some(self.expr(c)?),
@@ -1185,6 +1202,7 @@ impl Compiler {
         })();
         if pushed {
             self.scopes.pop();
+            self.loop_depth -= 1;
         }
         let (condition, elem) = result?;
 
@@ -1200,6 +1218,7 @@ impl Compiler {
 
     /// Compiles an element body.
     fn elem(&mut self, l: &LayoutNode) -> Result<ElemTpl, NekoError> {
+        let id = self.elem_id(l)?;
         let wname = &l.widget.name;
         let (kind, native, info) = if let Some(n) = Self::native(wname) {
             (ElemKind::Native(n), n, None)
@@ -1285,6 +1304,7 @@ impl Compiler {
             native,
             frame,
             intrinsic_slot,
+            id,
             fields,
             inherit,
             target,
@@ -1294,6 +1314,44 @@ impl Compiler {
             emits,
             children,
         })
+    }
+
+    /// Checks the `id` of an element: ids must be unique, and cannot be used
+    /// where an element can exist several times.
+    fn elem_id(&mut self, l: &LayoutNode) -> Result<Option<Arc<str>>, NekoError> {
+        let mut id = None;
+        for b in &l.body {
+            let BodyItem::Id(name) = b else {
+                continue;
+            };
+            if id.is_some() {
+                return Err(NekoError::new(
+                    name.span,
+                    "an element can only have one `id`",
+                ));
+            }
+            if self.loop_depth > 0 {
+                return Err(NekoError::new(
+                    name.span,
+                    "elements inside `for` loops cannot have an `id`, since there can be many of them",
+                ));
+            }
+            if self.in_widget {
+                return Err(NekoError::new(
+                    name.span,
+                    "elements inside widget definitions cannot have an `id`, since a widget can be used many times; give the `id` where the widget is used instead",
+                ));
+            }
+            if self.ids.contains(&name.name) {
+                return Err(NekoError::new(
+                    name.span,
+                    format!("the id `{}` is already used", name.name),
+                ));
+            }
+            self.ids.push(name.name.clone());
+            id = Some(Arc::from(name.name.as_str()));
+        }
+        Ok(id)
     }
 
     /// Compiles the items of an element body.
@@ -1446,8 +1504,11 @@ impl Compiler {
                         condition,
                     }));
                 }
-                BodyItem::Local(_) | BodyItem::Input(_) | BodyItem::Var(_) | BodyItem::Style(_) => {
-                }
+                BodyItem::Local(_)
+                | BodyItem::Input(_)
+                | BodyItem::Var(_)
+                | BodyItem::Style(_)
+                | BodyItem::Id(_) => {}
             }
         }
 

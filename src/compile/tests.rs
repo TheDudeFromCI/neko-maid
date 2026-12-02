@@ -482,3 +482,26 @@ layout w;
     let many = (0..7).map(|i| format!("arg a{i};")).collect::<String>();
     assert!(variant_err(&many).contains("too many combinations"));
 }
+
+#[test]
+fn element_ids() {
+    let prog =
+        compile(&parse("def w { layout div; } layout div { id a; with w { id b; } }").unwrap())
+            .unwrap();
+    let root = &prog.nodes[prog.roots[0] as usize].elem;
+    assert_eq!(root.id.as_deref(), Some("a"));
+    assert!(err("layout div { id a; } layout p { id a; }").contains("already used"));
+    assert!(err("layout div { with p for local i of 0..3 { id a; } }").contains("`for` loops"));
+    assert!(
+        err("layout div { with div for local i of 0..3 { with p { id a; } } }")
+            .contains("`for` loops")
+    );
+    assert!(err("def w { layout div { id a; } } layout w;").contains("widget definitions"));
+    assert!(err("layout div { id a; id b; }").contains("only have one"));
+    // Different branches of a compile-time arg may reuse an id.
+    compile_variants(
+        &parse("arg t; def w if @t { layout div { with p; } } def w if not @t { layout p; } layout w { id x; }")
+            .unwrap(),
+    )
+    .unwrap();
+}

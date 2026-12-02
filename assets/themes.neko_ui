@@ -6,7 +6,8 @@
 // loads, and only the chosen theme's import is part of each version. So every
 // theme defines the same widgets (`menu-screen`, `menu-frame`, `menu-title`
 // and `menu-button`) in its own way. Switching themes picks another compiled
-// version and rebuilds the menu.
+// version and rebuilds the menu. The settings have an `id`, so they keep
+// their values across the switch.
 
 arg theme of ["arcade", "parchment", "glass"];
 
@@ -36,13 +37,13 @@ layout menu-screen {
       with div {
         class setting;
         with p { class setting-label; text: "Music"; }
-        with slider { min: 0; max: 1; step: 0.05; value: 0.7; }
+        with slider { id music; min: 0; max: 1; step: 0.05; value: 0.7; }
       }
 
       with div {
         class setting;
         with p { class setting-label; text: "Subtitles"; }
-        with checkbox { class checked if $value; }
+        with checkbox { id subtitles; class checked if $value; }
       }
     }
 

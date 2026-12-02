@@ -311,6 +311,11 @@ impl Parser {
                 self.expect(&Tok::Semi)?;
                 Ok(BodyItem::Class { name, condition })
             }
+            "id" => {
+                let name = self.ident("an element id")?;
+                self.expect(&Tok::Semi)?;
+                Ok(BodyItem::Id(name))
+            }
             "output" => {
                 let name = if matches!(self.peek(), Tok::Ident(_)) {
                     Some(self.ident("an output name")?)

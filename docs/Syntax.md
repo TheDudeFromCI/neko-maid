@@ -15,6 +15,7 @@ one wins.
 - [Layouts](#layouts)
 - [Styles](#styles)
 - [Inheritance](#inheritance)
+- [Named elements](#named-elements)
 - [Classes](#classes)
 - [Widgets](#widgets)
 - [Conditions and Loops](#conditions-and-loops)
@@ -295,6 +296,38 @@ whole branch, set it with `inherit` on the branch's root.
 Widget inputs cannot be inherited. Inheritance follows the elements as they
 are drawn, so children placed into a widget's output inherit from the
 widget's elements around them.
+
+## Named elements
+
+`id` gives an element a unique name. A named element keeps its state when it
+is removed and created again, whether by an `if` or by rebuilding the UI, such
+as after changing a [compile-time arg](#compile-time-args) or a hot reload.
+
+```nekomaid
+layout div {
+  with slider if $settings-open {
+    id volume;
+    min: 0;
+    max: 100;
+  }
+}
+```
+
+What is kept:
+
+- The `$value` of sliders, text inputs and checkboxes. It wins over the
+  `value` property until that property changes.
+- Properties set by `on` blocks.
+- The shown values of properties marked [`target`](#targets).
+
+Running animations are not kept, and `on load` runs again. Ids must be unique
+in a file, but different branches of a compile-time arg may reuse one. Since
+there can be many of them, elements inside `for` loops and inside widget
+definitions cannot have an id; give the id where the widget is used instead:
+
+```nekomaid
+with volume-slider { id music-volume; }
+```
 
 ## Classes
 

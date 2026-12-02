@@ -586,3 +586,56 @@ layout badge;
         Some(&Value::from("dark"))
     );
 }
+
+#[test]
+fn named_elements_survive_arg_switches() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+arg theme of ["light", "dark"];
+style slider { width: if @theme == "light" then 100px else 200px; }
+layout div {
+  with slider { id volume; min: 0; max: 1; value: 0.5; }
+  with slider { min: 0; max: 1; value: 0.5; }
+}
+"#,
+    );
+    let values = |app: &mut App| {
+        let mut q = app.world_mut().query::<(Entity, &NekoElement)>();
+        let elements: Vec<_> = q.iter(app.world()).map(|(e, el)| (e, *el)).collect();
+        let tree = app.world().get::<NekoUITree>(tree).unwrap();
+        let mut out: Vec<Value> = elements
+            .iter()
+            .filter_map(|(_, el)| tree.element_value(el).cloned())
+            .collect();
+        out.sort_by(|a, b| a.as_f64().partial_cmp(&b.as_f64()).unwrap());
+        out
+    };
+    // Both sliders are moved by the user.
+    {
+        let mut q = app.world_mut().query::<&NekoElement>();
+        let els: Vec<NekoElement> = q.iter(app.world()).copied().collect();
+        let mut t = app.world_mut().get_mut::<NekoUITree>(tree).unwrap();
+        for el in els {
+            t.set_element_value(&el, 0.9);
+        }
+    }
+    app.update();
+    assert_eq!(
+        values(&mut app),
+        vec![Value::Number(0.9), Value::Number(0.9)]
+    );
+
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_arg("theme", "dark");
+    app.update();
+    app.update();
+    // Only the named slider kept its value.
+    assert_eq!(
+        values(&mut app),
+        vec![Value::Number(0.5), Value::Number(0.9)]
+    );
+}

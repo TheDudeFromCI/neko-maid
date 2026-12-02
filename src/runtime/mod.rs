@@ -13,7 +13,7 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::Arc;
 
-use bevy::platform::collections::HashSet;
+use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use smallvec::SmallVec;
 
@@ -346,9 +346,24 @@ pub(crate) enum Ease {
     InOut,
 }
 
+/// The saved state of a named element, kept while it does not exist and
+/// across rebuilds. Properties are stored by name, since another compiled
+/// program may number them differently.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ElemState {
+    /// The `$value` of an interactive widget.
+    pub value: Option<Value>,
+    /// Properties set by `on` blocks, with their `inherit` and `target` flags.
+    pub overrides: Vec<(Arc<str>, Value, bool, bool)>,
+    /// The shown values of properties whose value is marked `target`.
+    pub held: Vec<(Arc<str>, Value)>,
+}
+
 /// A realized native element.
 #[derive(Debug)]
 pub(crate) struct Elem {
+    /// The element's `id`, if it has one.
+    pub id: Option<Arc<str>>,
     /// The Bevy entity, once spawned.
     pub entity: Option<Entity>,
     /// An internal child entity, like the thumb of a slider.
@@ -476,6 +491,10 @@ pub(crate) struct Runtime {
     pub animating: Vec<Id>,
     /// The next animation track id.
     pub next_track: u32,
+    /// The live elements with an `id`.
+    pub named: HashMap<Arc<str>, Id>,
+    /// The state of named elements that do not exist right now.
+    pub saved: HashMap<Arc<str>, ElemState>,
     /// Properties watched by `property-changed` that may have changed.
     pub prop_checks: Vec<(Id, PropId)>,
     /// `property-changed` and `target-changed` triggers fired this update.
@@ -503,7 +522,14 @@ pub(crate) struct StyleRt {
 
 impl Runtime {
     /// Creates a runtime and builds the initial tree.
+    #[cfg(test)]
     pub fn new(program: Arc<Program>) -> Self {
+        Self::with_saved(program, HashMap::new())
+    }
+
+    /// Creates a runtime, restoring the state of named elements as they are
+    /// created.
+    pub fn with_saved(program: Arc<Program>, saved: HashMap<Arc<str>, ElemState>) -> Self {
         let mut rt = Runtime {
             program: program.clone(),
             cells: Arena::default(),
@@ -528,6 +554,8 @@ impl Runtime {
             pending_loads: Vec::new(),
             animating: Vec::new(),
             next_track: 0,
+            named: HashMap::new(),
+            saved,
             prop_checks: Vec::new(),
             prop_fires: 0,
             outgoing: Vec::new(),
@@ -953,6 +981,91 @@ impl Runtime {
                 value: value.clone(),
             });
             self.pending_events.push_back(value);
+        }
+    }
+
+    /// Saves the state of every named element and returns all saved states,
+    /// to carry them over to a rebuilt runtime.
+    pub fn take_saved(&mut self) -> HashMap<Arc<str>, ElemState> {
+        let named: Vec<(Arc<str>, Id)> = self.named.iter().map(|(k, v)| (k.clone(), *v)).collect();
+        for (id, elem) in named {
+            let state = self.elem_state(elem);
+            self.saved.insert(id, state);
+        }
+        std::mem::take(&mut self.saved)
+    }
+
+    /// Captures the state of an element.
+    pub(crate) fn elem_state(&self, elem: Id) -> ElemState {
+        let Some(e) = self.elems.get(elem) else {
+            return ElemState::default();
+        };
+        let name = |p: PropId| self.program.props[p.0 as usize].clone();
+        ElemState {
+            value: e
+                .intrinsic
+                .and_then(|c| self.cells.get(c))
+                .map(|c| c.value.clone()),
+            overrides: e
+                .overrides
+                .iter()
+                .map(|(p, v)| {
+                    (
+                        name(*p),
+                        v.clone(),
+                        e.inherit_overrides.contains(p),
+                        e.target_overrides.contains(p),
+                    )
+                })
+                .collect(),
+            held: e.held.iter().map(|(p, v)| (name(*p), v.clone())).collect(),
+        }
+    }
+
+    /// Restores the saved state of a new element.
+    pub(crate) fn restore_elem_state(&mut self, elem: Id, state: ElemState) {
+        let program = self.program.clone();
+        let prop = |name: &str| {
+            program
+                .props
+                .iter()
+                .position(|p| &**p == name)
+                .map(|i| PropId(i as u16))
+        };
+        let mut marks: SmallVec<[PropId; 8]> = SmallVec::new();
+        let e = &mut self.elems[elem];
+        for (name, v, inherit, target) in state.overrides {
+            let Some(p) = prop(&name) else { continue };
+            e.overrides.retain(|(q, _)| *q != p);
+            e.overrides.push((p, v));
+            if inherit {
+                e.inherit_overrides.push(p);
+            }
+            if target {
+                e.target_overrides.push(p);
+            }
+            marks.push(p);
+        }
+        for (name, v) in state.held {
+            let Some(p) = prop(&name) else { continue };
+            e.held.retain(|(q, _)| *q != p);
+            e.held.push((p, v));
+            marks.push(p);
+        }
+        for p in marks {
+            self.mark_prop_dirty(elem, p);
+        }
+        if let Some(v) = state.value
+            && let Some(cell) = self.elems[elem].intrinsic
+        {
+            // The restored value wins over the `value` property, until that
+            // property changes.
+            let current = self
+                .resolve(elem, crate::compile::props::VALUE)
+                .cloned()
+                .unwrap_or_default();
+            self.elems[elem].value_prop = current;
+            self.set_source(cell, v);
         }
     }
 
