@@ -7,8 +7,8 @@ use bevy::prelude::*;
 
 use crate::asset::NekoMaidUI;
 use crate::compile::Program;
-use crate::runtime::Runtime;
 use crate::runtime::arena::Id;
+use crate::runtime::{ElemState, Runtime};
 use crate::value::Value;
 
 /// The root of a NekoMaid UI tree.
@@ -52,6 +52,12 @@ pub struct NekoUITree {
     pending_vars: HashMap<String, Value>,
     /// Events emitted before the asset was loaded.
     pending_events: Vec<Value>,
+    /// The requested compile-time args.
+    pub(crate) args: Vec<(String, Value)>,
+    /// The compile-time args of the current program.
+    pub(crate) built_args: Vec<(String, Value)>,
+    /// The state of named elements, kept while there is no runtime.
+    saved_elems: HashMap<Arc<str>, ElemState>,
 }
 
 impl NekoUITree {
@@ -64,7 +70,40 @@ impl NekoUITree {
             engine_vars: Vec::new(),
             pending_vars: HashMap::new(),
             pending_events: Vec::new(),
+            args: Vec::new(),
+            built_args: Vec::new(),
+            saved_elems: HashMap::new(),
         }
+    }
+
+    /// Sets a compile-time arg, builder style.
+    pub fn with_arg(mut self, name: &str, value: impl Into<Value>) -> Self {
+        self.set_arg(name, value);
+        self
+    }
+
+    /// Sets a compile-time arg declared with `arg`, such as the theme.
+    ///
+    /// Every combination of args is compiled when the asset loads, so this
+    /// only picks another compiled program and rebuilds the UI from it.
+    /// Variables set by the engine are kept, but the state of elements, such
+    /// as a text input's contents or running animations, starts over. A value
+    /// that the UI does not allow is ignored with a warning.
+    pub fn set_arg(&mut self, name: &str, value: impl Into<Value>) {
+        let value = value.into();
+        match self.args.iter_mut().find(|(n, _)| n == name) {
+            Some((_, v)) if *v == value => return,
+            Some((_, v)) => *v = value,
+            None => self.args.push((name.to_string(), value)),
+        }
+        self.needs_build = true;
+    }
+
+    /// Returns the value of a compile-time arg set with
+    /// [`NekoUITree::set_arg`]. Args that were never set use the default
+    /// from the UI file.
+    pub fn arg(&self, name: &str) -> Option<&Value> {
+        self.args.iter().find(|(n, _)| n == name).map(|(_, v)| v)
     }
 
     /// Sets a global variable, builder style.
@@ -156,6 +195,14 @@ impl NekoUITree {
         self.runtime.as_ref()?.intrinsic(element.id)
     }
 
+    /// Sets the `$value` of an interactive element in this tree, as if the
+    /// user had changed it. Its `emit ... on changed` statements run.
+    pub fn set_element_value(&mut self, element: &NekoElement, value: impl Into<Value>) {
+        if let Some(rt) = &mut self.runtime {
+            rt.set_intrinsic(element.id, value.into());
+        }
+    }
+
     /// Rebuilds the runtime from a program, keeping engine-set variables.
     pub(crate) fn build(&mut self, program: Arc<Program>) {
         // Carry over variables from the previous program.
@@ -170,7 +217,12 @@ impl NekoUITree {
         carried.extend(self.pending_vars.drain());
 
         self.engine_vars = vec![None; program.globals.len()];
-        let mut rt = Runtime::new(program);
+        // Named elements keep their state across the rebuild.
+        let mut saved = std::mem::take(&mut self.saved_elems);
+        if let Some(old) = &mut self.runtime {
+            saved.extend(old.take_saved());
+        }
+        let mut rt = Runtime::with_saved(program, saved);
         for (name, value) in carried {
             if let Some(&slot) = rt.program.global_index.get(name.as_str()) {
                 self.engine_vars[slot as usize] = Some(value.clone());
@@ -188,7 +240,8 @@ impl NekoUITree {
 
     /// Removes the runtime, e.g. after the asset failed to load.
     pub(crate) fn clear(&mut self) {
-        if let Some(old) = self.runtime.take() {
+        if let Some(mut old) = self.runtime.take() {
+            self.saved_elems.extend(old.take_saved());
             for (slot, v) in self.engine_vars.iter().enumerate() {
                 if let Some(v) = v {
                     self.pending_vars

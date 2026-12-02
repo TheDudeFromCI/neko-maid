@@ -15,6 +15,7 @@ one wins.
 - [Layouts](#layouts)
 - [Styles](#styles)
 - [Inheritance](#inheritance)
+- [Named elements](#named-elements)
 - [Classes](#classes)
 - [Widgets](#widgets)
 - [Conditions and Loops](#conditions-and-loops)
@@ -24,6 +25,7 @@ one wins.
 - [Animations](#animations)
 - [Targets](#targets)
 - [Imports](#imports)
+- [Compile-time args](#compile-time-args)
 - [Properties](#properties)
 - [Functions](#functions)
 - [Using NekoMaid from Rust](#using-nekomaid-from-rust)
@@ -294,6 +296,38 @@ whole branch, set it with `inherit` on the branch's root.
 Widget inputs cannot be inherited. Inheritance follows the elements as they
 are drawn, so children placed into a widget's output inherit from the
 widget's elements around them.
+
+## Named elements
+
+`id` gives an element a unique name. A named element keeps its state when it
+is removed and created again, whether by an `if` or by rebuilding the UI, such
+as after changing a [compile-time arg](#compile-time-args) or a hot reload.
+
+```nekomaid
+layout div {
+  with slider if $settings-open {
+    id volume;
+    min: 0;
+    max: 100;
+  }
+}
+```
+
+What is kept:
+
+- The `$value` of sliders, text inputs and checkboxes. It wins over the
+  `value` property until that property changes.
+- Properties set by `on` blocks.
+- The shown values of properties marked [`target`](#targets).
+
+Running animations are not kept, and `on load` runs again. Ids must be unique
+in a file, but different branches of a compile-time arg may reuse one. Since
+there can be many of them, elements inside `for` loops and inside widget
+definitions cannot have an id; give the id where the widget is used instead:
+
+```nekomaid
+with volume-slider { id music-volume; }
+```
 
 ## Classes
 
@@ -794,6 +828,66 @@ Imports bring in the global variables, styles, widgets and animations of
 another file, as if they were written where the `import` is. Layouts of the
 imported file are not drawn. When an imported file changes, files importing
 it are reloaded.
+
+## Compile-time args
+
+Compile-time args are settings that change how a file is compiled, such as
+the theme or whether to show debug tools. Each arg lists the values it can
+take; the first one is the default.
+
+```nekomaid
+arg theme of ["light", "dark", "sepia"];
+arg debug;                       // the same as `arg debug of [false, true];`
+```
+
+Args are read with `@name`, anywhere an expression is allowed. Unlike
+variables, they are constants: `if @theme == "dark" then ... else ...` and
+`with div if @debug` are decided when the file is compiled.
+
+```nekomaid
+style p { color: if @theme == "dark" then white else black; }
+
+layout div {
+  with p if @debug { text: "FPS: " + $fps; }
+}
+```
+
+Imports, widgets and animations can be included only for some values. Only
+the active ones are part of the compiled UI, so different branches can define
+the same names:
+
+```nekomaid
+import "themes/light" if @theme == "light";
+import "themes/dark" if @theme == "dark";
+
+def badge if @theme == "sepia" {
+  layout p { text: "Old times"; }
+}
+```
+
+These conditions, and the values of an arg, can only use compile-time args
+and constants, not variables.
+
+When a file loads, it is compiled once for every combination of its args, so
+mistakes in any combination are reported right away. The engine picks the
+combination for each tree:
+
+```rust
+NekoUITree::new(asset_server.load("menu.neko_ui")).with_arg("theme", "dark");
+tree.set_arg("theme", "sepia");
+```
+
+Changing an arg rebuilds the UI from the already compiled version, which is
+nearly free. Variables set by the engine are kept, but the state of elements
+starts over: the contents of text inputs and sliders that are not bound to a
+variable, running animations, and values set by `on` blocks. Store settings in
+variables to keep them. A value that the file does not list is ignored with a
+warning.
+
+Every combination costs compile time and memory: more than 24 combinations
+log a warning, and more than 99 are an error. Args declared in imported files
+count too, and an arg declared in several files must list the same values
+everywhere.
 
 ## Properties
 

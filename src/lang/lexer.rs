@@ -13,6 +13,8 @@ pub(crate) enum Tok {
     Ident(String),
     /// A variable reference. (`$name`)
     Var(String),
+    /// A compile-time arg reference. (`@name`)
+    Arg(String),
     /// A string literal.
     Str(String),
     /// A unitless number literal.
@@ -70,6 +72,7 @@ impl fmt::Display for Tok {
         match self {
             Tok::Ident(s) => write!(f, "`{s}`"),
             Tok::Var(s) => write!(f, "`${s}`"),
+            Tok::Arg(s) => write!(f, "`@{s}`"),
             Tok::Str(s) => write!(f, "string {s:?}"),
             Tok::Number(n) => write!(f, "number `{n}`"),
             Tok::Pixels(n) => write!(f, "`{n}px`"),
@@ -212,6 +215,23 @@ pub(crate) fn tokenize(src: &str) -> Result<Vec<Token>, NekoError> {
             }
             tokens.push(Token {
                 tok: Tok::Var(s),
+                span,
+            });
+            continue;
+        }
+
+        // Compile-time args
+        if c == '@' {
+            bump!();
+            if !ident_start(peek(i, 0)) {
+                return Err(NekoError::new(span, "expected an arg name after `@`"));
+            }
+            let mut s = String::new();
+            while i < chars.len() && ident_continue(chars[i]) {
+                s.push(bump!());
+            }
+            tokens.push(Token {
+                tok: Tok::Arg(s),
                 span,
             });
             continue;

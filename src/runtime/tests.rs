@@ -1219,3 +1219,55 @@ layout p {
     r.update(0.5);
     assert_eq!(texts(&r), vec!["60"]);
 }
+
+#[test]
+fn named_elements_keep_their_state() {
+    let mut r = rt(r#"
+var shown = true;
+var w = 10px;
+animation grow { time: 1s; keyframes { 0 { width: current; } 1 { width: target; } } }
+layout div {
+  with slider if $shown {
+    id volume;
+    min: 0;
+    max: 1;
+    value: 0.5;
+    width: $w target;
+    on event local e if $e == "red" { background-color: red; }
+    on event local e if $e == "grow" { play grow; }
+  }
+  with slider if $shown {
+    min: 0;
+    max: 1;
+    value: 0.5;
+  }
+}
+"#);
+    let find = |r: &Runtime, named: bool| {
+        elems(r)
+            .into_iter()
+            .find(|e| r.elems[*e].native == NativeKind::Slider && r.elems[*e].id.is_some() == named)
+            .unwrap()
+    };
+    let (named, plain) = (find(&r, true), find(&r, false));
+    r.set_intrinsic(named, Value::Number(0.9));
+    r.set_intrinsic(plain, Value::Number(0.9));
+    r.emit(Value::from("red"));
+    set(&mut r, "w", Value::Pixels(50.0));
+    r.emit(Value::from("grow"));
+    r.update(0.0);
+    r.update(0.5);
+    assert_eq!(get(&r, named, "width"), Value::Pixels(30.0));
+
+    // Hidden and shown again: the named slider comes back as it was.
+    set(&mut r, "shown", false);
+    set(&mut r, "shown", true);
+    let (named, plain) = (find(&r, true), find(&r, false));
+    assert_eq!(r.intrinsic(named), Some(&Value::Number(0.9)));
+    assert_eq!(get(&r, named, "background-color"), Value::from("red"));
+    // The animation is gone, but the shown value of the target property is
+    // kept, instead of starting over at its target.
+    assert_eq!(get(&r, named, "width"), Value::Pixels(30.0));
+    // Unnamed elements start over.
+    assert_eq!(r.intrinsic(plain), Some(&Value::Number(0.5)));
+}

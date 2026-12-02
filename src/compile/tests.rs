@@ -365,3 +365,143 @@ fn meta_properties() {
     let (id, _) = &prog.nodes[0].elem.fields[0];
     assert_eq!(&*prog.props[id.0 as usize], "meta-x");
 }
+
+fn variants(src: &str) -> Vec<(Args, Arc<Program>)> {
+    compile_variants(&parse(src).expect("parse")).expect("compile")
+}
+
+fn variant_err(src: &str) -> String {
+    compile_variants(&parse(src).expect("parse"))
+        .expect_err("should fail")
+        .message
+}
+
+#[test]
+fn compile_args_are_declared() {
+    let args =
+        declared_args(&parse("arg theme of [\"light\", \"dark\"]; arg debug;").unwrap()).unwrap();
+    assert_eq!(
+        args,
+        vec![
+            (
+                Arc::from("theme"),
+                vec![Value::from("light"), Value::from("dark")]
+            ),
+            (
+                Arc::from("debug"),
+                vec![Value::Bool(false), Value::Bool(true)]
+            ),
+        ]
+    );
+}
+
+#[test]
+fn every_combination_is_compiled() {
+    let v = variants(
+        r#"
+arg theme of ["light", "dark"];
+arg size of [1, 2, 3];
+layout p { text: @theme + " " + @size; }
+"#,
+    );
+    let combos: Vec<String> = v
+        .iter()
+        .map(|(a, _)| {
+            a.iter()
+                .map(|(_, v)| v.to_display_string())
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect();
+    // The first variant has every arg at its default.
+    assert_eq!(
+        combos,
+        [
+            "light 1", "light 2", "light 3", "dark 1", "dark 2", "dark 3"
+        ]
+    );
+    // Args are constants, so the text is folded into each program.
+    let text = |p: &Program| p.nodes[0].elem.fields[0].1.clone();
+    assert_eq!(text(&v[4].1), ExprSrc::Const(Value::from("dark 2")));
+}
+
+#[test]
+fn identical_variants_share_a_program() {
+    let v = variants("arg unused; layout div;");
+    assert_eq!(v.len(), 2);
+    assert!(Arc::ptr_eq(&v[0].1, &v[1].1));
+}
+
+#[test]
+fn conditional_definitions_may_share_names() {
+    let v = variants(
+        r#"
+arg theme of ["arcade", "glass"];
+local ink = if @theme == "arcade" then #ff00ff else #222222;
+def button-face if @theme == "arcade" { layout p { text: "ARCADE"; } }
+def button-face if @theme == "glass" { layout p { text: "glass"; } }
+animation pop if @theme == "arcade" { keyframes { 0 { scale: 2; } } }
+animation pop if @theme == "glass" { keyframes { 0 { scale: 1.1; } } }
+style p if @theme == "glass" { color: $ink; }
+layout button-face;
+"#,
+    );
+    let (arcade, glass) = (&v[0].1, &v[1].1);
+    let text = |p: &Program| p.widgets[0].root.fields[0].1.clone();
+    assert_eq!(text(arcade), ExprSrc::Const(Value::from("ARCADE")));
+    assert_eq!(text(glass), ExprSrc::Const(Value::from("glass")));
+    assert_eq!(arcade.animations.len(), 1);
+    // The style is left out when its condition is false.
+    assert!(arcade.styles.is_empty());
+    assert_eq!(glass.styles.len(), 1);
+}
+
+#[test]
+fn compile_arg_errors() {
+    assert!(
+        variant_err("var x = 1; def a if $x == 1 { layout div; }").contains("compile-time args")
+    );
+    assert!(variant_err("layout p { text: @nope; }").contains("unknown compile-time arg `@nope`"));
+    assert!(variant_err("arg a of [1, 2]; arg a of [1, 3];").contains("different values"));
+    assert!(variant_err("arg a of [];").contains("at least one value"));
+    assert!(variant_err("arg a of [1, 1];").contains("twice"));
+    assert!(variant_err("var x = 1; arg a of [$x];").contains("constant list"));
+    // Errors name the combination that failed.
+    let e = variant_err(
+        r#"
+arg theme of ["ok", "broken"];
+def w if @theme == "ok" { layout div; }
+layout w;
+"#,
+    );
+    assert!(
+        e.contains("unknown widget `w`") && e.contains("@theme = \"broken\""),
+        "{e}"
+    );
+    // 2^7 = 128 combinations is too many.
+    let many = (0..7).map(|i| format!("arg a{i};")).collect::<String>();
+    assert!(variant_err(&many).contains("too many combinations"));
+}
+
+#[test]
+fn element_ids() {
+    let prog =
+        compile(&parse("def w { layout div; } layout div { id a; with w { id b; } }").unwrap())
+            .unwrap();
+    let root = &prog.nodes[prog.roots[0] as usize].elem;
+    assert_eq!(root.id.as_deref(), Some("a"));
+    assert!(err("layout div { id a; } layout p { id a; }").contains("already used"));
+    assert!(err("layout div { with p for local i of 0..3 { id a; } }").contains("`for` loops"));
+    assert!(
+        err("layout div { with div for local i of 0..3 { with p { id a; } } }")
+            .contains("`for` loops")
+    );
+    assert!(err("def w { layout div { id a; } } layout w;").contains("widget definitions"));
+    assert!(err("layout div { id a; id b; }").contains("only have one"));
+    // Different branches of a compile-time arg may reuse an id.
+    compile_variants(
+        &parse("arg t; def w if @t { layout div { with p; } } def w if not @t { layout p; } layout w { id x; }")
+            .unwrap(),
+    )
+    .unwrap();
+}

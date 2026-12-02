@@ -1,0 +1,284 @@
+// A settings panel and an event log, in any language from locale_strings.
+//
+// The game code only stores raw data: the chosen language, the player's name,
+// a coin count, and a log of events as message keys with their values. All
+// text is looked up and filled in here, so changing the language translates
+// everything, including events that were logged earlier.
+//
+// The UI asks the game to change a variable with `{ set: name, value: x }`,
+// and to log an event with `{ log: { key: ..., ... } }`.
+
+import "locale_strings";
+
+var lang = "English";
+var username = "";
+var count = 3;
+var formal = false;
+var log = [];
+var lang-open = false;
+
+// The text of the current language.
+local t = $strings[$lang];
+
+// Bevy's built in font only covers ASCII, so the example ships a font with
+// accented letters.
+local font = "fonts/DejaVuSans.ttf";
+
+style p {
+  font: $font;
+  color: #e8e4f0;
+  font-size: 18px;
+}
+
+style div +panel {
+  flex-direction: column;
+  row-gap: 18px;
+  width: 640px;
+  margin: auto;
+  padding: 24px;
+  background-color: #1e1b2e;
+  border-thickness: 2px;
+  border-color: #3d3660;
+  border-radius: 12px;
+}
+
+style div +row {
+  align-items: center;
+  column-gap: 16px;
+}
+
+style p +label {
+  width: 170px;
+  color: #a89fc8;
+}
+
+style p +title {
+  font-size: 30px;
+  color: #ffd479;
+}
+
+style button {
+  padding: 8px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 6px;
+  background-color: #3d3660;
+}
+style button +hover { background-color: #524886; }
+style button +down { background-color: #2c2747; }
+
+style text-input {
+  width: 260px;
+  padding: 6px;
+  border-thickness: 2px;
+  border-radius: 6px;
+  border-color: #3d3660;
+  background-color: #15131f;
+  font: $font;
+  font-size: 18px;
+  placeholder-color: #6c6488;
+}
+style text-input +focused { border-color: #8f7fe0; }
+
+style slider {
+  width: 260px;
+  height: 8px;
+  border-radius: 4px;
+  background-color: #3d3660;
+  thumb-color: #ffd479;
+  thumb-size: 18px;
+}
+
+style checkbox {
+  width: 24px;
+  height: 24px;
+  padding: 0px;
+  border-thickness: 2px;
+  border-color: #6c6488;
+  background-color: #15131f;
+}
+style checkbox +checked { background-color: #8f7fe0; border-color: #8f7fe0; }
+
+// A drop down menu. Picking an option sets the global named by `variable`,
+// and closes the menu by setting the global named by `open-variable`.
+def dropdown {
+  input options = [];
+  input selected = "";
+  input open = false;
+  input variable = "";
+  input open-variable = "";
+
+  layout div {
+    width: 260px;
+
+    with button {
+      width: 100%;
+      justify-content: space-between;
+      align-items: center;
+      emit { set: $open-variable, value: not $open } on click;
+
+      with p { text: $selected; }
+      with p { text: if $open then "▲" else "▼"; font-size: 14px; color: #a89fc8; }
+    }
+
+    with div if $open {
+      position-type: absolute;
+      top: 100%;
+      width: 100%;
+      margin-top: 4px;
+      flex-direction: column;
+      padding: 4px;
+      row-gap: 2px;
+      z-index: 10;
+      background-color: #15131f;
+      border-thickness: 2px;
+      border-color: #3d3660;
+      border-radius: 6px;
+
+      with button for local option of $options {
+        background-color: if $option == $selected then #524886 else null;
+        emit { set: $variable, value: $option } on click;
+        emit { set: $open-variable, value: false } on click;
+
+        with p { text: $option; }
+      }
+    }
+  }
+}
+
+// One line of the log: picks the right variant of a message and fills in its
+// placeholders.
+def message {
+  input template = "";
+  input name = "";
+  input count = 0;
+  input formal = false;
+  input quest = "";
+
+  local variant =
+    if type($template) != "dict" then $template
+    else if $template.formal != null then (if $formal then $template.formal else $template.casual)
+    else if $count == 0 and $template.zero != null then $template.zero
+    else if $count == 1 then $template.one
+    else $template.many;
+
+  layout p {
+    font-size: 16px;
+    text: replace(replace(replace($variant,
+      "{name}", $name),
+      "{count}", str($count)),
+      "{quest}", $quest);
+  }
+}
+
+layout div {
+  class panel;
+
+  with p {
+    class title;
+    text: $t.title;
+  }
+
+  with div {
+    class row;
+    // Draw the open menu over the rows below.
+    z-index: 1;
+    with p { class label; text: $t.language; }
+    with dropdown {
+      options: keys($strings);
+      selected: $lang;
+      open: $lang-open;
+      variable: "lang";
+      open-variable: "lang-open";
+    }
+  }
+
+  with div {
+    class row;
+    with p { class label; text: $t.name; }
+    with text-input {
+      value: $username;
+      placeholder: $t.name-placeholder;
+      max-length: 20;
+      emit { set: "username", value: $value } on changed;
+    }
+  }
+
+  with div {
+    class row;
+    with p { class label; text: $t.coins; }
+    with slider {
+      min: 0;
+      max: 20;
+      step: 1;
+      value: $count;
+      emit { set: "count", value: $value } on changed;
+    }
+    with p { text: $count; }
+  }
+
+  with div {
+    class row;
+    with p { class label; text: $t.formal; }
+    with checkbox {
+      value: $formal;
+      class checked if $value;
+      emit { set: "formal", value: $value } on changed;
+    }
+  }
+
+  // Each button logs an event with the values it needs. The quest cycles
+  // through the quest list.
+  with div {
+    class row;
+    flex-wrap: wrap;
+    row-gap: 8px;
+
+    with button {
+      emit { log: { key: "welcome", name: $username, formal: $formal } } on click;
+      with p { text: $t.actions.welcome; }
+    }
+    with button {
+      emit { log: { key: "found", name: $username, count: $count } } on click;
+      with p { text: $t.actions.found; }
+    }
+    with button {
+      emit { log: { key: "quest", quest: len($log) % 3 } } on click;
+      with p { text: $t.actions.quest; }
+    }
+    with button {
+      emit { log: { key: "mail", count: $count } } on click;
+      with p { text: $t.actions.mail; }
+    }
+    with button {
+      emit { set: "log", value: [] } on click;
+      with p { text: $t.actions.clear; }
+    }
+  }
+
+  with div {
+    flex-direction: column;
+    row-gap: 6px;
+    min-height: 200px;
+    padding: 12px;
+    background-color: #15131f;
+    border-radius: 8px;
+
+    with p { class label; text: $t.events; }
+
+    with p if len($log) == 0 {
+      font-size: 16px;
+      color: #6c6488;
+      text: $t.empty;
+    }
+
+    // Newest first.
+    with message for local e of slice(reverse($log), 0, 8) {
+      template: $t[$e.key];
+      name: if default($e.name, "") == "" then $t.anonymous else $e.name;
+      count: default($e.count, 0);
+      formal: default($e.formal, false);
+      quest: $t.quests[default($e.quest, 0)];
+    }
+  }
+}

@@ -1,0 +1,284 @@
+// Fantasy parchment: a sheet of paper in candlelight, serif type, ink rules
+// and a wax seal. The menu unrolls when the theme is switched on.
+
+import "base";
+
+local ink = #3b2414;
+local faded = #7a5532;
+local paper = #ecdcb4;
+local seal = #8e1b1b;
+local font = "fonts/DejaVuSerif.ttf";
+
+style div +screen { background-color: #22170f; }
+
+style div +frame {
+  width: 480px;
+  padding: 40px;
+  padding-top: 36px;
+  padding-bottom: 36px;
+  background-color: $paper;
+  border-thickness: 6px;
+  border-color: #7a5532;
+  border-radius: 4px;
+}
+style div +frame-content {
+  row-gap: 18px;
+  align-items: center;
+}
+
+style p {
+  font: $font;
+  font-size: 18px;
+  color: $ink;
+}
+
+style div +title-block { align-items: center; }
+
+style div +menu-list {
+  row-gap: 2px;
+  align-items: center;
+}
+style button +menu-button {
+  padding: 4px;
+  padding-left: 24px;
+  padding-right: 24px;
+  border-thickness-bottom: 2px;
+  border-color: #00000000;
+  translate-x: 0px;
+}
+style button +menu-button +hover {
+  border-color: $seal;
+  with p { color: $seal; }
+}
+style p +menu-button-label { font-size: 22px; }
+
+style div +settings {
+  width: 80%;
+  row-gap: 8px;
+  padding-top: 14px;
+  border-thickness-top: 1px;
+  border-color: #b89a6a;
+}
+style p +setting-label { color: $faded; }
+style slider {
+  width: 180px;
+  height: 3px;
+  background-color: #b89a6a;
+  thumb-color: $seal;
+  thumb-size: 14px;
+}
+style checkbox {
+  width: 18px;
+  height: 18px;
+  border-thickness: 2px;
+  border-color: $ink;
+  border-radius: 2px;
+}
+style checkbox +checked { background-color: $seal; }
+
+style button +theme-choice {
+  padding: 2px;
+  padding-left: 8px;
+  padding-right: 8px;
+  border-thickness-bottom: 2px;
+  border-color: #00000000;
+}
+style button +theme-choice +active { border-color: $seal; }
+style button +theme-choice +hover { with p { color: $seal; } }
+style p +theme-choice-label {
+  font-size: 15px;
+  color: $faded;
+}
+
+style p +footer {
+  font-size: 13px;
+  color: #9a7a52;
+}
+
+// Plays when the theme is switched on.
+animation unroll {
+  time: 0.7s;
+  ease: ease-out;
+
+  keyframes {
+    0 { scale-y: 0.05; opacity: 0 inherit; }
+    0.3 { opacity: 1 inherit; }
+    1 { scale-y: 1; opacity: 1 inherit; }
+  }
+}
+
+// Menu buttons slide right under the pointer, and back from wherever they
+// are when it leaves.
+animation indent {
+  time: 0.2s;
+  ease: ease-out;
+
+  keyframes {
+    0 { translate-x: current; }
+    1 { translate-x: 10px; }
+  }
+}
+
+animation outdent {
+  time: 0.25s;
+  ease: ease-out;
+
+  keyframes {
+    0 { translate-x: current; }
+    1 { translate-x: 0px; }
+  }
+}
+
+animation stamp {
+  time: 0.5s;
+  ease: ease-out;
+
+  keyframes {
+    0 { scale: 2.4; rotation: -40; opacity: 0; }
+    0.6 { opacity: 1; }
+    1 { scale: 1; rotation: -12; opacity: 1; }
+  }
+}
+
+animation candle {
+  time: 3s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { scale: 1; background-color: #ffb35a05; }
+    0.3 { scale: 1.05; background-color: #ffb35a08; }
+    0.6 { scale: 0.98; background-color: #ffb35a03; }
+    1 { scale: 1; background-color: #ffb35a05; }
+  }
+}
+
+// Warm candlelight behind the page. (UI colors blend in linear space, so
+// faint light needs a very low alpha.)
+def backdrop {
+  layout div {
+    class decoration;
+    align-items: center;
+    justify-content: center;
+
+    with div {
+      width: 900px;
+      height: 900px;
+      border-radius: 450px;
+
+      on load { play candle; }
+    }
+  }
+}
+
+// An inner rule around the page and a wax seal on its corner.
+def frame-decoration {
+  layout div {
+    class decoration;
+
+    with div {
+      position-type: absolute;
+      left: 10px;
+      top: 10px;
+      right: 10px;
+      bottom: 10px;
+      border-thickness: 1px;
+      border-color: #b89a6a;
+    }
+
+    with div {
+      position-type: absolute;
+      right: -20px;
+      bottom: -20px;
+      width: 58px;
+      height: 58px;
+      border-radius: 29px;
+      border-thickness: 3px;
+      border-color: #6d1010;
+      background-color: $seal;
+      align-items: center;
+      justify-content: center;
+
+      on load { play stamp; }
+
+      with p {
+        font-size: 26px;
+        color: #f3c9a0;
+        text: "N";
+      }
+    }
+  }
+}
+
+def rule {
+  layout div {
+    align-items: center;
+    column-gap: 10px;
+
+    with div { width: 80px; height: 1px; background-color: $ink; }
+    with div { width: 8px; height: 8px; rotation: 45; background-color: $seal; }
+    with div { width: 80px; height: 1px; background-color: $ink; }
+  }
+}
+
+def menu-title {
+  input text = "";
+  input subtitle = "";
+
+  layout div {
+    class title-block;
+    flex-direction: column;
+    align-items: center;
+    row-gap: 8px;
+
+    with rule;
+    with p {
+      font-size: 40px;
+      text: $text;
+    }
+    with p {
+      font-size: 16px;
+      color: $faded;
+      text: $subtitle;
+    }
+    with rule;
+  }
+}
+
+// The widgets the menu uses. Every theme defines these four.
+
+def menu-screen {
+  layout div {
+    class screen;
+    with backdrop;
+    output;
+  }
+}
+
+def menu-frame {
+  layout div {
+    class frame;
+    on load { play unroll; }
+
+    with frame-decoration;
+    with div {
+      class frame-content;
+      output;
+    }
+  }
+}
+
+def menu-button {
+  input text = "";
+
+  layout button {
+    class menu-button;
+    on class-added(hover) { play indent; }
+    on class-removed(hover) { play outdent; }
+
+    with p {
+      class menu-button-label;
+      text: $text;
+    }
+  }
+}

@@ -1,0 +1,253 @@
+// Frosted glass: a light, translucent card over slowly drifting color, with
+// soft rounded shapes and gentle motion.
+
+import "base";
+
+local ink = #1d2433;
+local muted = #6b7487;
+local accent = #4f7cff;
+local font = "fonts/DejaVuSans.ttf";
+
+style div +screen { background-color: #dfe6f3; }
+
+style div +frame {
+  width: 420px;
+  padding: 34px;
+  background-color: #ffffffa8;
+  border-thickness: 1px;
+  border-color: #ffffff;
+  border-radius: 28px;
+}
+style div +frame-content { row-gap: 22px; }
+
+style p {
+  font: $font;
+  font-size: 17px;
+  color: $ink;
+}
+
+style div +menu-list { row-gap: 8px; }
+style button +menu-button {
+  padding: 12px;
+  padding-left: 18px;
+  border-radius: 14px;
+  background-color: #ffffff80;
+  translate-y: 0px;
+  scale: 1;
+}
+style button +menu-button +hover {
+  background-color: $accent;
+  with p { color: white; }
+}
+
+style div +settings {
+  row-gap: 12px;
+  padding: 16px;
+  border-radius: 18px;
+  background-color: #ffffff66;
+}
+style p +setting-label {
+  font-size: 15px;
+  color: $muted;
+}
+style slider {
+  width: 180px;
+  height: 6px;
+  border-radius: 3px;
+  background-color: #c5cfe0;
+  thumb-color: $accent;
+  thumb-size: 18px;
+}
+style checkbox {
+  width: 40px;
+  height: 22px;
+  border-radius: 11px;
+  background-color: #c5cfe0;
+}
+style checkbox +checked { background-color: $accent; }
+
+style button +theme-choice {
+  padding: 6px;
+  padding-left: 14px;
+  padding-right: 14px;
+  border-radius: 16px;
+  background-color: #ffffff80;
+}
+style button +theme-choice +active {
+  background-color: $ink;
+  with p { color: white; }
+}
+style p +theme-choice-label { font-size: 14px; }
+
+style p +footer {
+  font-size: 12px;
+  color: $muted;
+}
+
+// Plays when the theme is switched on. `inherit` fades the whole card,
+// contents included.
+animation enter {
+  time: 0.5s;
+  ease: ease-out;
+
+  keyframes {
+    0 { opacity: 0 inherit; translate-y: 40px; scale: 0.96; }
+    1 { opacity: 1 inherit; translate-y: 0px; scale: 1; }
+  }
+}
+
+// Menu buttons lift under the pointer, and settle back from wherever they are
+// when it leaves.
+animation lift {
+  time: 0.15s;
+  ease: ease-out;
+
+  keyframes {
+    0 { translate-y: current; scale: current; }
+    1 { translate-y: -3px; scale: 1.02; }
+  }
+}
+
+animation settle {
+  time: 0.2s;
+  ease: ease-out;
+
+  keyframes {
+    0 { translate-y: current; scale: current; }
+    1 { translate-y: 0px; scale: 1; }
+  }
+}
+
+animation drift {
+  time: 8s;
+  loop: true;
+  ease: ease-in-out;
+
+  keyframes {
+    0 { translate-x: 0px; translate-y: 0px; }
+    0.5 { translate-x: 60px; translate-y: -40px; }
+    1 { translate-x: 0px; translate-y: 0px; }
+  }
+}
+
+animation underline {
+  time: 0.6s;
+  ease: ease-out;
+
+  keyframes {
+    0 { width: 0px; }
+    0.3 { width: 0px; }
+    1 { width: 56px; }
+  }
+}
+
+def orb {
+  input color = #ffffff;
+  input size = 300px;
+  input speed = 1;
+
+  layout div {
+    position-type: absolute;
+    width: $size;
+    height: $size;
+    border-radius: $size / 2;
+    background-color: $color;
+
+    on load { play drift at $speed; }
+  }
+}
+
+// Soft blobs of color drifting behind the card.
+def backdrop {
+  layout div {
+    class decoration;
+
+    with orb { color: #7aa2ff55; size: 520px; speed: 1; left: 8%; top: -10%; }
+    with orb { color: #ff9ad555; size: 440px; speed: 0.7; right: 6%; bottom: -12%; }
+    with orb { color: #8af0d044; size: 320px; speed: 1.3; left: 38%; top: 46%; }
+  }
+}
+
+// A thin highlight along the top edge of the card.
+def frame-decoration {
+  layout div {
+    class decoration;
+
+    with div {
+      position-type: absolute;
+      left: 28px;
+      right: 28px;
+      top: 0px;
+      height: 1px;
+      background-color: #ffffff;
+    }
+  }
+}
+
+def menu-title {
+  input text = "";
+  input subtitle = "";
+
+  layout div {
+    class title-block;
+    flex-direction: column;
+    row-gap: 4px;
+
+    with p {
+      font-size: 30px;
+      text: $text;
+    }
+    with p {
+      font-size: 15px;
+      color: $muted;
+      text: $subtitle;
+    }
+    with div {
+      width: 0px;
+      height: 3px;
+      margin-top: 10px;
+      border-radius: 2px;
+      background-color: $accent;
+
+      on load { play underline; }
+    }
+  }
+}
+
+// The widgets the menu uses. Every theme defines these four.
+
+def menu-screen {
+  layout div {
+    class screen;
+    with backdrop;
+    output;
+  }
+}
+
+def menu-frame {
+  layout div {
+    class frame;
+    on load { play enter; }
+
+    with frame-decoration;
+    with div {
+      class frame-content;
+      output;
+    }
+  }
+}
+
+def menu-button {
+  input text = "";
+
+  layout button {
+    class menu-button;
+    on class-added(hover) { play lift; }
+    on class-removed(hover) { play settle; }
+
+    with p {
+      class menu-button-label;
+      text: $text;
+    }
+  }
+}

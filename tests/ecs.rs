@@ -8,6 +8,8 @@ use neko_maid::prelude::*;
 fn app() -> App {
     let mut app = App::new();
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), NekoMaidPlugin));
+    // Normally added by `TextPlugin`; needed by UIs that set `font`.
+    app.init_asset::<Font>();
     app
 }
 
@@ -476,4 +478,164 @@ fn world_ui_hp_text_counts() {
         app.update();
     }
     assert_eq!(hp_text(&mut app), "60 / 80");
+}
+
+/// Loads an example UI, with its single import inlined.
+fn example_source(file: &str, import: &str) -> String {
+    let main = std::fs::read_to_string(format!("assets/{file}.neko_ui")).unwrap();
+    let imported = std::fs::read_to_string(format!("assets/{import}.neko_ui")).unwrap();
+    let main = main.replace(&format!("import \"{import}\";"), "");
+    format!("{imported}\n{main}")
+}
+
+#[test]
+fn locale_example_translates_everything() {
+    let mut app = app();
+    let tree = spawn(&mut app, &example_source("locale", "locale_strings"));
+    let entry = |pairs: &[(&str, Value)]| Value::dict(pairs.iter().cloned());
+    set_var(&mut app, tree, "username", "Neko");
+    set_var(&mut app, tree, "formal", true);
+    for e in [
+        entry(&[
+            ("key", "welcome".into()),
+            ("name", "Neko".into()),
+            ("formal", true.into()),
+        ]),
+        entry(&[
+            ("key", "found".into()),
+            ("name", "".into()),
+            ("count", 1.into()),
+        ]),
+        entry(&[("key", "mail".into()), ("count", 0.into())]),
+        entry(&[("key", "quest".into()), ("quest", 1.into())]),
+    ] {
+        app.world_mut()
+            .get_mut::<NekoUITree>(tree)
+            .unwrap()
+            .push_var("log", e);
+        app.update();
+    }
+    let log = |app: &mut App| -> Vec<String> {
+        let t = texts(app, tree);
+        let start = t
+            .iter()
+            .position(|s| s == "Events" || s == "Ereignisse")
+            .unwrap();
+        t[start + 1..].to_vec()
+    };
+    assert_eq!(
+        log(&mut app),
+        vec![
+            "Quest complete: Find the Lost Cat!",
+            "No new messages.",
+            "Traveler found a single coin.",
+            "Welcome back, Neko. It is an honor to see you again.",
+        ]
+    );
+
+    // Changing the language translates the events logged earlier too.
+    set_var(&mut app, tree, "lang", "Deutsch");
+    assert_eq!(
+        log(&mut app),
+        vec![
+            "Quest abgeschlossen: Die verlorene Katze finden!",
+            "Keine neuen Nachrichten.",
+            "Reisender hat eine einzige Münze gefunden.",
+            "Willkommen zurück, Neko. Es ist mir eine Ehre, Sie wiederzusehen.",
+        ]
+    );
+}
+
+#[test]
+fn compile_args_switch_programs() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+arg theme of ["light", "dark"];
+var name = "nobody";
+def badge if @theme == "light" { layout p { text: "light " + $name; } }
+def badge if @theme == "dark" { layout p { text: "DARK " + $name; } }
+layout badge;
+"#,
+    );
+    fn tree_mut(app: &mut App, tree: Entity) -> Mut<'_, NekoUITree> {
+        app.world_mut().get_mut::<NekoUITree>(tree).unwrap()
+    }
+    tree_mut(&mut app, tree).set_var("name", "Neko");
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["light Neko"]);
+
+    // Switching rebuilds from the other compiled program, keeping variables.
+    tree_mut(&mut app, tree).set_arg("theme", "dark");
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["DARK Neko"]);
+    assert_eq!(
+        tree_mut(&mut app, tree).arg("theme"),
+        Some(&Value::from("dark"))
+    );
+
+    // A value the UI does not allow keeps the current program.
+    tree_mut(&mut app, tree).set_arg("theme", "sepia");
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["DARK Neko"]);
+    assert_eq!(
+        tree_mut(&mut app, tree).arg("theme"),
+        Some(&Value::from("dark"))
+    );
+}
+
+#[test]
+fn named_elements_survive_arg_switches() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+arg theme of ["light", "dark"];
+style slider { width: if @theme == "light" then 100px else 200px; }
+layout div {
+  with slider { id volume; min: 0; max: 1; value: 0.5; }
+  with slider { min: 0; max: 1; value: 0.5; }
+}
+"#,
+    );
+    let values = |app: &mut App| {
+        let mut q = app.world_mut().query::<(Entity, &NekoElement)>();
+        let elements: Vec<_> = q.iter(app.world()).map(|(e, el)| (e, *el)).collect();
+        let tree = app.world().get::<NekoUITree>(tree).unwrap();
+        let mut out: Vec<Value> = elements
+            .iter()
+            .filter_map(|(_, el)| tree.element_value(el).cloned())
+            .collect();
+        out.sort_by(|a, b| a.as_f64().partial_cmp(&b.as_f64()).unwrap());
+        out
+    };
+    // Both sliders are moved by the user.
+    {
+        let mut q = app.world_mut().query::<&NekoElement>();
+        let els: Vec<NekoElement> = q.iter(app.world()).copied().collect();
+        let mut t = app.world_mut().get_mut::<NekoUITree>(tree).unwrap();
+        for el in els {
+            t.set_element_value(&el, 0.9);
+        }
+    }
+    app.update();
+    assert_eq!(
+        values(&mut app),
+        vec![Value::Number(0.9), Value::Number(0.9)]
+    );
+
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_arg("theme", "dark");
+    app.update();
+    app.update();
+    // Only the named slider kept its value.
+    assert_eq!(
+        values(&mut app),
+        vec![Value::Number(0.5), Value::Number(0.9)]
+    );
 }

@@ -92,6 +92,8 @@ cargo run --example board
 cargo run --example slots
 cargo run --example stress
 cargo run --example world_ui
+cargo run --example locale
+cargo run --example themes
 ```
 
 ### Features
@@ -116,6 +118,11 @@ cargo run --example world_ui
 - Several animations per element, on separate tracks.
 - Metadata properties (`meta-*`) that are never drawn but can be animated,
   for example to make numbers count instead of jumping.
+- Named elements (`id volume;`) that keep their state when they are
+  removed and created again, or when the UI is rebuilt.
+- Compile-time args (`arg theme of ["light", "dark"];`, `@theme`) with
+  conditional imports, widgets and animations. Every combination is compiled
+  when the file loads, so switching themes is instant.
 - Common CSS property names, like `position`, `text-align` and
   `border-width`.
 - UI floating in the 3D world, such as name plates and health bars, with

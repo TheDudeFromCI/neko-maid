@@ -134,8 +134,24 @@ impl Parser {
                                 ));
                             }
                         };
+                        let condition = if self.eat_word("if") {
+                            Some(self.expr()?)
+                        } else {
+                            None
+                        };
                         self.expect(&Tok::Semi)?;
-                        items.push(Item::Import(path, span));
+                        items.push(Item::Import(path, condition, span));
+                    }
+                    "arg" => {
+                        self.next();
+                        let name = self.ident("an arg name")?;
+                        let values = if self.eat_word("of") {
+                            Some(self.expr()?)
+                        } else {
+                            None
+                        };
+                        self.expect(&Tok::Semi)?;
+                        items.push(Item::Arg(ArgDecl { name, values, span }));
                     }
                     "var" => {
                         self.next();
@@ -152,8 +168,18 @@ impl Parser {
                     "def" => {
                         self.next();
                         let name = self.ident("a widget name")?;
+                        let condition = if self.eat_word("if") {
+                            Some(self.expr()?)
+                        } else {
+                            None
+                        };
                         let body = self.body()?;
-                        items.push(Item::Def(WidgetDef { name, body, span }));
+                        items.push(Item::Def(WidgetDef {
+                            name,
+                            condition,
+                            body,
+                            span,
+                        }));
                     }
                     "animation" => {
                         self.next();
@@ -171,7 +197,7 @@ impl Parser {
                     }
                     _ => {
                         return Err(self.error_expected(
-                            "`var`, `local`, `layout`, `style`, `def`, `animation` or `import`",
+                            "`var`, `local`, `layout`, `style`, `def`, `animation`, `arg` or `import`",
                         ));
                     }
                 },
@@ -284,6 +310,11 @@ impl Parser {
                 };
                 self.expect(&Tok::Semi)?;
                 Ok(BodyItem::Class { name, condition })
+            }
+            "id" => {
+                let name = self.ident("an element id")?;
+                self.expect(&Tok::Semi)?;
+                Ok(BodyItem::Id(name))
             }
             "output" => {
                 let name = if matches!(self.peek(), Tok::Ident(_)) {
@@ -547,8 +578,14 @@ impl Parser {
     /// Parses an animation after the `animation` keyword.
     fn animation(&mut self, span: Span) -> PResult<AnimationDef> {
         let name = self.ident("an animation name")?;
+        let condition = if self.eat_word("if") {
+            Some(self.expr()?)
+        } else {
+            None
+        };
         let mut def = AnimationDef {
             name,
+            condition,
             settings: Vec::new(),
             keyframes: Vec::new(),
             span,
@@ -769,6 +806,13 @@ impl Parser {
                 self.next();
                 Expr {
                     kind: ExprKind::Var(name),
+                    span,
+                }
+            }
+            Tok::Arg(name) => {
+                self.next();
+                Expr {
+                    kind: ExprKind::Arg(name),
                     span,
                 }
             }

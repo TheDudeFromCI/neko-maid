@@ -1,0 +1,79 @@
+// A game menu that only describes its structure: elements, classes, text and
+// the events its buttons send. Its colors, fonts, decorations, layout details
+// and animations all come from one of the themes in `themes/`.
+//
+// `@theme` is a compile-time arg. The menu is compiled once per theme when it
+// loads, and only the chosen theme's import is part of each version. So every
+// theme defines the same widgets (`menu-screen`, `menu-frame`, `menu-title`
+// and `menu-button`) in its own way. Switching themes picks another compiled
+// version and rebuilds the menu. The settings have an `id`, so they keep
+// their values across the switch.
+
+arg theme of ["arcade", "parchment", "glass"];
+
+import "themes/arcade" if @theme == "arcade";
+import "themes/parchment" if @theme == "parchment";
+import "themes/glass" if @theme == "glass";
+
+layout menu-screen {
+  with menu-frame {
+    with menu-title {
+      text: "Neko Quest";
+      subtitle: "A tale of whiskers and steel";
+    }
+
+    with div {
+      class menu-list;
+
+      with menu-button { text: "Continue"; emit "continue" on click; }
+      with menu-button { text: "New Game"; emit "new game" on click; }
+      with menu-button { text: "Load Game"; emit "load game" on click; }
+      with menu-button { text: "Quit"; emit "quit" on click; }
+    }
+
+    with div {
+      class settings;
+
+      with div {
+        class setting;
+        with p { class setting-label; text: "Music"; }
+        with slider { id music; min: 0; max: 1; step: 0.05; value: 0.7; }
+      }
+
+      with div {
+        class setting;
+        with p { class setting-label; text: "Subtitles"; }
+        with checkbox { id subtitles; class checked if $value; }
+      }
+    }
+
+    // Ask the game to switch to another theme.
+    with div {
+      class theme-picker;
+
+      with button {
+        class theme-choice;
+        class active if @theme == "arcade";
+        emit { arg: "theme", value: "arcade" } on click;
+        with p { class theme-choice-label; text: "Arcade"; }
+      }
+      with button {
+        class theme-choice;
+        class active if @theme == "parchment";
+        emit { arg: "theme", value: "parchment" } on click;
+        with p { class theme-choice-label; text: "Parchment"; }
+      }
+      with button {
+        class theme-choice;
+        class active if @theme == "glass";
+        emit { arg: "theme", value: "glass" } on click;
+        with p { class theme-choice-label; text: "Glass"; }
+      }
+    }
+
+    with p {
+      class footer;
+      text: "v1.0 - Made with NekoMaid";
+    }
+  }
+}

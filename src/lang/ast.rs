@@ -22,8 +22,13 @@ pub struct Module {
 /// A top level item.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Item {
-    /// `import "path";`
-    Import(String, Span),
+    /// `import "path" [if cond];`
+    Import(String, Option<Expr>, Span),
+    /// `arg name [of [values...]];` A compile-time arg.
+    Arg(ArgDecl),
+    /// Items that only exist when a compile-time condition holds. Created when
+    /// resolving `import "path" if cond;`.
+    Block(Option<Expr>, Vec<Item>),
     /// `var name = expr;`
     Var(VarDecl),
     /// `local name = expr;` A global that the engine cannot change.
@@ -36,6 +41,17 @@ pub enum Item {
     Def(WidgetDef),
     /// `animation name { ... }`
     Animation(AnimationDef),
+}
+
+/// A compile-time arg declaration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArgDecl {
+    /// The arg name.
+    pub name: Ident,
+    /// The allowed values. `None` for `arg name;`, which means `[false, true]`.
+    pub values: Option<Expr>,
+    /// The location.
+    pub span: Span,
 }
 
 /// A variable declaration: `var`, `local` or `input`.
@@ -86,6 +102,8 @@ pub enum BodyItem {
     Child(LayoutNode),
     /// `output [name];`
     Output(Option<Ident>, Span),
+    /// `id name;` A unique name, under which the element's state is kept.
+    Id(Ident),
     /// `on trigger ... { }`
     On(Trigger),
     /// `emit expr on interaction [if expr];`
@@ -220,6 +238,8 @@ pub enum StyleItem {
 pub struct WidgetDef {
     /// The widget name.
     pub name: Ident,
+    /// Only define the widget when this compile-time condition holds.
+    pub condition: Option<Expr>,
     /// The body.
     pub body: Vec<BodyItem>,
     /// The location.
@@ -231,6 +251,8 @@ pub struct WidgetDef {
 pub struct AnimationDef {
     /// The animation name.
     pub name: Ident,
+    /// Only define the animation when this compile-time condition holds.
+    pub condition: Option<Expr>,
     /// Settings such as `time`, `loop` and `ease`.
     pub settings: Vec<PropAssign>,
     /// The keyframes, in source order.
@@ -266,6 +288,8 @@ pub enum ExprKind {
     Lit(Value),
     /// `$name`
     Var(String),
+    /// `@name`, a compile-time arg.
+    Arg(String),
     /// `[a, b, c]`
     List(Vec<Expr>),
     /// `{ key: value }`

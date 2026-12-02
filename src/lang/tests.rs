@@ -403,3 +403,23 @@ fn play_continue_in_any_order() {
     parse("layout div { on load { play a continue for 1s at 2; play b at 2 continue; } }").unwrap();
     assert!(parse("layout div { on load { play a continue continue; } }").is_err());
 }
+
+#[test]
+fn compile_args_parse() {
+    let m = parse(
+        r#"
+arg theme of ["a", "b"];
+arg debug;
+import "x" if @theme == "a";
+def w if @debug { layout div; }
+animation a if not @debug { keyframes { 0 { scale: 1; } } }
+"#,
+    )
+    .unwrap();
+    assert!(matches!(&m.items[0], Item::Arg(a) if a.values.is_some()));
+    assert!(matches!(&m.items[1], Item::Arg(a) if a.values.is_none()));
+    assert!(matches!(&m.items[2], Item::Import(_, Some(_), _)));
+    assert!(matches!(&m.items[3], Item::Def(d) if d.condition.is_some()));
+    assert!(matches!(&m.items[4], Item::Animation(a) if a.condition.is_some()));
+    assert!(parse("layout p { text: @; }").is_err());
+}

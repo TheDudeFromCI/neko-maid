@@ -77,7 +77,23 @@ pub(crate) fn build_trees(
                 ..default()
             }
         };
-        tree.build(asset.program().clone());
+        let program = match asset.program_for(tree.args.iter().map(|(n, v)| (n.as_str(), v))) {
+            Ok(p) => p.clone(),
+            Err(e) => {
+                // Keep the args of the current program.
+                warn!("NekoMaid: {e}");
+                tree.args = tree.built_args.clone();
+                match asset.program_for(tree.args.iter().map(|(n, v)| (n.as_str(), v))) {
+                    Ok(p) => p.clone(),
+                    Err(_) => {
+                        tree.args.clear();
+                        asset.program().clone()
+                    }
+                }
+            }
+        };
+        tree.built_args = tree.args.clone();
+        tree.build(program);
         debug!(
             "Built NekoMaid tree {entity} in {} ms.",
             t.elapsed().as_millis()
