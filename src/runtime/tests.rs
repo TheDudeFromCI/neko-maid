@@ -1542,3 +1542,32 @@ layout collapsible {
     press(&mut r, b);
     assert_eq!(texts(&r), [">", "Settings"]);
 }
+
+#[test]
+fn docs_menu_example() {
+    let mut r = rt(r#"
+def menu {
+  state open = false;
+  layout div {
+    on down-outside { set open = false; }
+    with button {
+      on click { set open = not $open; }
+      with p { text: "Menu"; }
+    }
+    with div if $open {
+      position: absolute;
+      top: 100%;
+      global-z-index: 100;
+      output;
+    }
+  }
+}
+layout menu { with p { text: "Item"; } }
+"#);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), ["Menu", "Item"]);
+    r.down_outside(|_| false);
+    r.update(0.0);
+    assert_eq!(texts(&r), ["Menu"]);
+}

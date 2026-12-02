@@ -476,6 +476,12 @@ fn builtin_stateful_widgets_work() {
     // Closed again, showing the choice.
     assert!(!has_text(&mut app, "1280x720"));
     assert!(has_text(&mut app, "2560x1440"));
+    // Pressing anywhere else closes it without choosing.
+    click_text(&mut app, "2560x1440");
+    assert!(has_text(&mut app, "1280x720"));
+    move_to(&mut app, 1.0, 1.0);
+    assert!(click(&mut app).is_empty());
+    assert!(!has_text(&mut app, "1280x720"));
 
     // Tree view: the first tree starts open, its branches closed.
     assert!(has_text(&mut app, "Weapons"));
@@ -541,4 +547,39 @@ layout div if $shown {
         step(&mut app);
     }
     assert_eq!(scroll(&mut app), Some(150.0));
+}
+
+#[test]
+fn global_z_index_draws_and_hits_above_later_elements() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 100px;
+  height: 100px;
+  with button {
+    position: absolute;
+    top: 50px;
+    width: 100px;
+    height: 100px;
+    global-z-index: 10;
+    on click { emit "popup"; }
+  }
+}
+// Comes later, so it would be drawn over the popup without global-z-index.
+layout button {
+  position: absolute;
+  top: 100px;
+  width: 100px;
+  height: 100px;
+  on click { emit "below"; }
+}
+"#,
+    );
+    move_to(&mut app, 50.0, 125.0);
+    assert_eq!(click(&mut app), ["popup"]);
+    move_to(&mut app, 50.0, 175.0);
+    assert_eq!(click(&mut app), ["below"]);
 }

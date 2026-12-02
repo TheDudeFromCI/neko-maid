@@ -95,6 +95,7 @@ known_props! {
     TRANSLATE_X = "translate-x",
     TRANSLATE_Y = "translate-y",
     Z_INDEX = "z-index",
+    GLOBAL_Z_INDEX = "global-z-index",
     VISIBILITY = "visibility",
     // images
     SRC = "src",

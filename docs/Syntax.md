@@ -776,6 +776,29 @@ element's `$value`, for elements that have one, and `null` otherwise.
 | `submit`  | Enter was pressed in a text input. Ctrl+Enter in a multiline one.  | `text-input` |
 | `focus`   | The element gained keyboard focus.                                 | `text-input` |
 | `blur`    | The element lost keyboard focus.                                   | `text-input` |
+| `down-outside` | The pointer was pressed anywhere outside of the element and its descendants, even descendants drawn outside of its bounds. Also `press-outside`. | Any element |
+
+`down-outside` closes menus and popups when the user presses elsewhere:
+
+```nekomaid
+def menu {
+  state open = false;
+
+  layout div {
+    on down-outside { set open = false; }
+    with button {
+      on click { set open = not $open; }
+      with p { text: "Menu"; }
+    }
+    with div if $open {
+      position: absolute;
+      top: 100%;
+      global-z-index: 100;   // drawn over the rest of the UI
+      output;
+    }
+  }
+}
+```
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.
@@ -1154,7 +1177,14 @@ Common CSS names work too, and mean the same as their NekoMaid names:
 (visible, clip, hidden, scroll), `scrollbar-width`, `overflow-clip-margin`,
 `overflow-clip-margin-box`, `left`, `top`, `right`, `bottom`, `width`,
 `height`, `min-width`, `min-height`, `max-width`, `max-height`,
-`aspect-ratio`, `z-index`, `visibility` (visible, hidden, inherited).
+`aspect-ratio`, `z-index`, `global-z-index`, `visibility` (visible, hidden,
+inherited).
+
+`z-index` only orders an element among its siblings. `global-z-index` draws
+the element, and its descendants, over or under the rest of the UI instead,
+ordered by the value, such as for dropdown lists and dialogs. It also decides
+which element is [under the pointer](#the-pointer). Leave it unset to keep the
+element in its parent's order.
 
 **Spacing:** `margin`, `padding` and `border-thickness`, plus their `-top`,
 `-left`, `-right` and `-bottom` variants. `gap`, `row-gap`, `column-gap`.

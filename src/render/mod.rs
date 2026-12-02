@@ -16,6 +16,7 @@ use crate::asset::NekoMaidUI;
 use crate::compile::props::NativeKind;
 use crate::runtime::{Runtime, arena::Id};
 use crate::tree::{NekoElement, NekoEvent, NekoUITree};
+use crate::value::Value;
 use crate::world::Neko3dUITree;
 
 /// Marks trees for rebuilding when their asset changes.
@@ -233,6 +234,7 @@ pub(crate) fn apply_props(
         (&mut Node, &mut BackgroundColor, &mut BorderRadius),
         (With<SliderThumb>, Without<NekoElement>, Without<InputText>),
     >,
+    mut commands: Commands,
 ) {
     for mut tree in &mut trees {
         let Some(rt) = tree.runtime.as_mut() else {
@@ -250,6 +252,17 @@ pub(crate) fn apply_props(
             let Some(entity) = e.entity else {
                 continue;
             };
+            // Any `GlobalZIndex`, even 0, takes the element out of its
+            // parent's stacking, so it is only there while the property is set.
+            if props.contains(&crate::compile::props::GLOBAL_Z_INDEX) {
+                match rt
+                    .resolve(id, crate::compile::props::GLOBAL_Z_INDEX)
+                    .and_then(Value::as_f32)
+                {
+                    Some(z) => commands.entity(entity).insert(GlobalZIndex(z as i32)),
+                    None => commands.entity(entity).remove::<GlobalZIndex>(),
+                };
+            }
             let Ok(mut c) = elems.get_mut(entity) else {
                 continue;
             };

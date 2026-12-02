@@ -9,12 +9,10 @@
 //     labels: { "1920x1080": "1080p" };   // optional
 //   }
 //
-// When an option is chosen, emits `{ name: <name>, value: <option> }`. Clicking
-// the button again closes the list without choosing. Give it an `id` to keep
-// the choice when the UI is rebuilt.
-//
-// The list is drawn over the elements after the dropdown in the same parent.
-// Elements outside of that parent that come later may still be drawn over it.
+// When an option is chosen, emits `{ name: <name>, value: <option> }`.
+// Clicking the button again, or anywhere outside of the dropdown, closes the
+// list without choosing. The list is drawn over the rest of the UI. Give it
+// an `id` to keep the choice when the UI is rebuilt.
 //
 // Style it with `div +neko-dropdown` (and `+neko-open`),
 // `button +neko-dropdown-button`, `div +neko-dropdown-list`,
@@ -25,7 +23,6 @@ style div +neko-dropdown {
   flex-direction: column;
   min-width: 160px;
 }
-style div +neko-dropdown +neko-open { z-index: 100; }
 
 style button +neko-dropdown-button {
   justify-content: space-between;
@@ -50,6 +47,7 @@ style div +neko-dropdown-list {
   padding: 2px;
   border-radius: 4px;
   background-color: #222230;
+  global-z-index: 1000;
 }
 
 style button +neko-dropdown-option {
@@ -83,6 +81,7 @@ def dropdown {
   layout div {
     class neko-dropdown;
     class neko-open if $open;
+    on down-outside { set open = false; }
 
     with button {
       class neko-dropdown-button;
