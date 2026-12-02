@@ -294,11 +294,7 @@ pub(crate) fn scrollbars(
 ) {
     for (entity, el, node, computed, scroll, bars) in &panes {
         let runtime = trees.get(el.tree).ok().and_then(|t| t.runtime.as_ref());
-        let width = runtime
-            .and_then(|rt| rt.resolve(el.id, props::SCROLLBAR_WIDTH))
-            .and_then(Value::as_f32)
-            .unwrap_or(0.0)
-            .max(0.0);
+        let width = runtime.map_or(0.0, |rt| rt.scrollbar_width(el.id));
         let axes = scroll_axes(node);
         let want = [axes.x && width > 0.0, axes.y && width > 0.0];
         if !want[0] && !want[1] {
@@ -526,15 +522,46 @@ pub(crate) fn scrollbar_drag(
     }
 }
 
-/// The content size a scroll container with `scroll-follow` had last frame.
+/// How close to an edge, in logical pixels, the view must be for
+/// `scroll-lock` to keep it there.
+const LOCK_DISTANCE: f32 = 8.0;
+
+/// What a scroll container with `scroll-follow` or `scroll-lock` had last
+/// frame.
 #[derive(Component, Debug, Default)]
 pub(crate) struct ScrollFollow {
     /// The content size, in logical pixels.
     content: Vec2,
+    /// The largest scroll position, in logical pixels.
+    max: Vec2,
 }
 
-/// Scrolls elements with `scroll-follow` to the top, bottom, left or right
-/// when their content grows, such as when a line is added to a log.
+/// Reads `scroll-follow` or `scroll-lock`: `None` when unset, `Some(None)`
+/// when turned off with `none` or `false`, and the edge otherwise.
+fn edge_property(value: Option<&Value>, name: &str) -> Option<Option<(usize, bool)>> {
+    let v = value?;
+    if *v == Value::Bool(false) {
+        return Some(None);
+    }
+    let edge = match v.as_str() {
+        Some("none") => None,
+        Some("top") => Some((1, false)),
+        Some("bottom") => Some((1, true)),
+        Some("left") => Some((0, false)),
+        Some("right") => Some((0, true)),
+        _ => {
+            warn_once!(
+                "NekoMaid: cannot use {v} as {name}; expected top, bottom, left, right, none or false"
+            );
+            None
+        }
+    };
+    Some(edge)
+}
+
+/// Keeps elements at an edge when their content grows, such as when a line
+/// is added to a log: always with `scroll-follow`, and with `scroll-lock`
+/// only while the view is already at that edge.
 #[allow(clippy::type_complexity)]
 pub(crate) fn follow_content(
     mut commands: Commands,
@@ -553,63 +580,51 @@ pub(crate) fn follow_content(
             continue;
         }
         let runtime = trees.get(el.tree).ok().and_then(|t| t.runtime.as_ref());
-        // A text area keeps the end of its text, where the cursor is, in view.
+        let get = |p| runtime.and_then(|rt| rt.resolve(el.id, p));
+        let lock = edge_property(get(props::SCROLL_LOCK), "scroll-lock");
+        let always = edge_property(get(props::SCROLL_FOLLOW), "scroll-follow");
+        // A text area keeps the end of its text, where the cursor is, in
+        // view, unless told otherwise.
         let text_area = runtime.is_some_and(|rt| {
             rt.elems
                 .get(el.id)
                 .is_some_and(|e| e.native == crate::compile::props::NativeKind::TextInput)
-                && rt
-                    .resolve(el.id, props::MULTILINE)
-                    .is_some_and(Value::truthy)
+                && get(props::MULTILINE).is_some_and(Value::truthy)
         });
-        // `false` and `none` turn following off, even for text areas.
-        let edge = match runtime.and_then(|rt| rt.resolve(el.id, props::SCROLL_FOLLOW)) {
-            Some(Value::Bool(false)) => None,
-            Some(v) => match v.as_str() {
-                Some("none") => None,
-                Some(edge) => Some(edge),
-                None => {
-                    warn_once!(
-                        "NekoMaid: cannot use {v} as scroll-follow; expected top, bottom, left, right, none or false"
-                    );
-                    None
-                }
-            },
-            None => text_area.then_some("bottom"),
+        let rule = match (lock, always) {
+            (Some(Some(edge)), _) => Some((edge, true)),
+            (_, Some(Some(edge))) => Some((edge, false)),
+            (None, None) if text_area => Some(((1, true), false)),
+            _ => None,
         };
-        let Some(edge) = edge else {
+        let Some(((axis, to_end), locked)) = rule else {
             if follow.is_some() {
                 commands.entity(entity).remove::<ScrollFollow>();
             }
             continue;
         };
-        let (axis, to_end) = match edge {
-            "top" => (1, false),
-            "bottom" => (1, true),
-            "left" => (0, false),
-            "right" => (0, true),
-            other => {
-                warn_once!(
-                    "NekoMaid: unknown scroll-follow `{other}`; expected top, bottom, left, right, none or false"
-                );
-                continue;
-            }
-        };
         let content = computed.content_size * computed.inverse_scale_factor;
+        let max = max_scroll(computed);
         let Some(mut follow) = follow else {
             // Starts at the edge, as if all of the content was just added.
             commands.entity(entity).insert(ScrollFollow::default());
             continue;
         };
         if content[axis] > follow.content[axis] {
-            let max = max_scroll(computed)[axis];
-            let target = if to_end { max } else { 0.0 };
-            if scroll.0[axis] != target {
+            // Where the view was before the content grew.
+            let at_edge = if to_end {
+                follow.max[axis] - scroll.0[axis] <= LOCK_DISTANCE
+            } else {
+                scroll.0[axis] <= LOCK_DISTANCE
+            };
+            let target = if to_end { max[axis] } else { 0.0 };
+            if (!locked || at_edge) && scroll.0[axis] != target {
                 scroll.0[axis] = target;
             }
         }
-        if follow.content != content {
+        if follow.content != content || follow.max != max {
             follow.content = content;
+            follow.max = max;
         }
     }
 }

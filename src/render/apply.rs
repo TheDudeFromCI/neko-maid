@@ -589,7 +589,7 @@ fn apply_overflow(props: &Props, native: NativeKind, node: &mut Node) {
 
 /// The width of an element's scrollbars, in logical pixels.
 fn scrollbar_width(props: &Props) -> f32 {
-    props.f32(p::SCROLLBAR_WIDTH).unwrap_or(0.0).max(0.0)
+    props.rt.scrollbar_width(props.elem)
 }
 
 /// Returns the thumb position (0..1) and size of a slider.

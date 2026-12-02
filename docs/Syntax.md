@@ -732,6 +732,8 @@ Ctrl+Enter (Cmd+Enter on macOS) submits. In a single line input, Enter
 submits. Text that does not fit scrolls, keeping the end of the text, where
 the cursor is, in view, unless the text area's `overflow` is set. (It acts
 as if `scroll-follow: bottom` were set; `scroll-follow: false` stops it.)
+It also shows a thin scrollbar while the text does not fit; set
+`scrollbar-width` to change its width, or to 0 to hide it.
 
 ```nekomaid
 layout slider {
@@ -1129,8 +1131,8 @@ layout div {
 | `neko://number-spinner`   | `number-spinner`  | `name`, `value`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
 | `neko://selector`         | `selector`        | `name`, `options`, `value`, `labels`. A row of options, one of which is selected. |
 | `neko://dropdown`         | `dropdown`        | `name`, `options`, `value`, `labels`, `placeholder`. A button that opens a list of options. |
-| `neko://scroll-pane`      | `scroll-pane`     | `vertical`, `horizontal`, `drag`, `follow` (`top`, `bottom` or `null`, see `scroll-follow`). A box whose content scrolls, with scrollbars. Its content keeps its size instead of shrinking to fit. |
-| `neko://tree-view`        | `tree-view`       | `name`, `item`, `open`. Items are dicts with a `label`, an optional `value` and optional `children`; branches open and close when pressed. |
+| `neko://scroll-pane`      | `scroll-pane`     | `vertical`, `horizontal`, `drag`, `follow` and `lock` (`top`, `bottom` or `null`, see `scroll-follow` and `scroll-lock`). A box whose content scrolls, with scrollbars. Its content keeps its size instead of shrinking to fit. |
+| `neko://tree-view`        | `tree-view`       | `name`, `item`, `open`, `arrow-toggle` (only the arrow opens and closes branches; the rest of the line only selects). Items are dicts with a `label`, an optional `value` and optional `children`; branches open and close when pressed. |
 
 The number spinner, selector, dropdown and tree view keep their value in a
 [state](#state), and emit `{ name: <name>, value: <value> }` when the user
@@ -1269,8 +1271,7 @@ stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 `placeholder`, `placeholder-color`, `max-length`, `multiline` (text inputs).
 
 **Scrolling:** `drag-scroll`, `scrollbar-color`, `scrollbar-thumb-color`,
-`scroll-follow`
-(see [Scrolling](#scrolling)).
+`scroll-follow`, `scroll-lock` (see [Scrolling](#scrolling)).
 
 ### Metadata properties
 
@@ -1341,6 +1342,12 @@ style div +log {
 `bottom` for a log or chat whose newest lines come last, `top` for a list
 whose newest items come first, and `left` or `right` for content that grows
 sideways. It also starts there. `false` or `none` turns it off.
+
+`scroll-lock` takes the same edges, but only follows while the view is
+already at that edge, within a few pixels. A user who scrolled away to read
+older lines is left where they are, and following starts again once they
+scroll back to the edge. It suits chat logs. When both are set,
+`scroll-lock` wins.
 
 ```nekomaid
 layout div {

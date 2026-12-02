@@ -156,9 +156,9 @@ layout div {
   with div {
     class panel;
     with p { class title; text: "Scroll panes"; }
-    with p { text: "Follows new lines:"; }
+    with p { text: "Sticks to the bottom:"; }
     with scroll-pane {
-      follow: bottom;
+      lock: bottom;
       width: 260px;
       height: 180px;
       padding: 6px;

@@ -980,6 +980,23 @@ impl Runtime {
         self.refresh_class(elem, id);
     }
 
+    /// The width of an element's scrollbars, in logical pixels: its
+    /// `scrollbar-width`, or for text areas, a thin default.
+    pub fn scrollbar_width(&self, elem: Id) -> f32 {
+        use crate::compile::props as p;
+        match self.resolve(elem, p::SCROLLBAR_WIDTH) {
+            Some(v) => v.as_f32().unwrap_or(0.0).max(0.0),
+            None => {
+                let text_area = self
+                    .elems
+                    .get(elem)
+                    .is_some_and(|e| e.native == NativeKind::TextInput)
+                    && self.resolve(elem, p::MULTILINE).is_some_and(Value::truthy);
+                if text_area { 6.0 } else { 0.0 }
+            }
+        }
+    }
+
     /// Whether an element reacts to the pointer: interactive widgets, and
     /// other elements that use the `hover` and `down` classes or interaction
     /// triggers.

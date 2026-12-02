@@ -611,7 +611,9 @@ fn boxes_with(app: &mut App, color: Color) -> Vec<(Vec2, Vec2)> {
         .iter(app.world())
         .filter(|(b, ..)| b.0 == color)
         // Only what is drawn: nodes clipped away by their ancestors are not.
-        .filter(|(_, _, g, clip)| clip.is_none_or(|c| c.clip.contains(g.translation)))
+        .filter(|(_, n, g, clip)| {
+            n.size != Vec2::ZERO && clip.is_none_or(|c| c.clip.contains(g.translation))
+        })
         .map(|(_, n, g, _)| (g.translation, n.size))
         .collect()
 }
@@ -868,6 +870,9 @@ layout div {
     );
     move_to(&mut app, 100.0, 50.0);
     click(&mut app);
+    // No scrollbar while the text fits.
+    let thumb = Color::srgba(1.0, 1.0, 1.0, 0.4);
+    assert!(boxes_with(&mut app, thumb).is_empty());
     let window = window(&mut app);
     let press = |app: &mut App, key: Key, text: Option<&str>| {
         app.world_mut().write_message(KeyboardInput {
@@ -905,6 +910,14 @@ layout div {
     assert_eq!(clip, Rect::new(0.0, 0.0, 200.0, 100.0));
     assert!(node.y > 100.0);
     assert_eq!(at.y + node.y / 2.0, 100.0);
+
+    // A scrollbar along the right edge, with its thumb at the bottom.
+    step(&mut app);
+    let thumbs = boxes_with(&mut app, thumb);
+    assert_eq!(thumbs.len(), 1);
+    let (center, size) = thumbs[0];
+    assert_eq!(center.x, 197.0);
+    assert_eq!(center.y + size.y / 2.0, 100.0);
 }
 
 #[test]
@@ -941,4 +954,116 @@ layout text-input {
     }
     // Still scrolls, but stays at the top.
     assert_eq!(scroll_y(&mut app), 0.0);
+}
+
+#[test]
+fn scroll_lock_follows_only_while_at_the_edge() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+var lines = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 100px;
+  flex-direction: column;
+  overflow-y: scroll;
+  scroll-lock: bottom;
+  with div for local l of $lines { height: 20px; flex-shrink: 0; }
+}
+"#,
+    );
+    step(&mut app);
+    assert_eq!(scroll_y(&mut app), 100.0);
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    let push = |app: &mut App| {
+        app.world_mut()
+            .get_mut::<NekoUITree>(tree)
+            .unwrap()
+            .push_var("lines", 0);
+        step(app);
+        step(app);
+    };
+    move_to(&mut app, 100.0, 50.0);
+    let window = window(&mut app);
+    let wheel = |app: &mut App, y: f32| {
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Pixel,
+            x: 0.0,
+            y,
+            window,
+        });
+        step(app);
+    };
+
+    // At the bottom: new lines keep it there.
+    push(&mut app);
+    assert_eq!(scroll_y(&mut app), 120.0);
+
+    // Scrolled up to read: new lines leave it there.
+    wheel(&mut app, 60.0);
+    assert_eq!(scroll_y(&mut app), 60.0);
+    push(&mut app);
+    assert_eq!(scroll_y(&mut app), 60.0);
+
+    // Back at the bottom: locked again.
+    wheel(&mut app, -1000.0);
+    assert_eq!(scroll_y(&mut app), 140.0);
+    push(&mut app);
+    assert_eq!(scroll_y(&mut app), 160.0);
+}
+
+/// The center and size of the only text with the given content.
+fn text_box(app: &mut App, text: &str) -> (Vec2, Vec2) {
+    let found: Vec<(Vec2, Vec2)> = app
+        .world_mut()
+        .query::<(&Text, &ComputedNode, &bevy::ui::UiGlobalTransform)>()
+        .iter(app.world())
+        .filter(|(t, ..)| t.0 == text)
+        .map(|(_, n, g)| (g.translation, n.size))
+        .collect();
+    assert_eq!(found.len(), 1, "expected one text `{text}`");
+    found[0]
+}
+
+#[test]
+fn tree_view_arrow_toggle() {
+    let mut app = app();
+    let builtin = std::fs::read_to_string("src/widgets/tree-view.neko_ui").unwrap();
+    spawn(
+        &mut app,
+        &format!(
+            r#"{builtin}
+layout tree-view {{
+  position: absolute;
+  name: "tree";
+  item: {{ label: "Root", children: [{{ label: "Leaf" }}] }};
+  arrow-toggle: true;
+}}
+"#
+        ),
+    );
+    // Pressing the line selects it, but does not open it.
+    let ev = click_text(&mut app, "Root");
+    assert_eq!(ev.len(), 1, "{ev:?}");
+    assert!(!has_text(&mut app, "Leaf"));
+
+    // Pressing the arrow, left of the label, opens it without selecting.
+    let (at, size) = text_box(&mut app, "Root");
+    let arrow = Vec2::new(at.x - size.x / 2.0 - 6.0 - 8.0, at.y);
+    move_to(&mut app, arrow.x as f64, arrow.y as f64);
+    let ev = click(&mut app);
+    assert!(ev.is_empty(), "{ev:?}");
+    assert!(has_text(&mut app, "Leaf"));
+
+    // And closes it again.
+    move_to(&mut app, arrow.x as f64, arrow.y as f64);
+    click(&mut app);
+    assert!(!has_text(&mut app, "Leaf"));
 }

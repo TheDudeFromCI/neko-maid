@@ -16,7 +16,10 @@
 // An item is a dict with a `label`, an optional `value` and optional
 // `children`. Pressing an item emits `{ name: <name>, value: <value> }`, with
 // the item's label if it has no value. Pressing a branch also opens or closes
-// it.
+// it, unless `arrow-toggle` is true: then only the arrow opens and closes
+// branches, and pressing the rest of the line only selects it.
+//
+//   with tree-view { item: $inventory; arrow-toggle: true; }
 //
 // Style it with `div +neko-tree-view`, `button +neko-tree-item` (and
 // `+neko-tree-branch`, `+neko-open`), `p +neko-tree-text`,
@@ -38,8 +41,8 @@ style button +neko-tree-item +hover { background-color: #ffffff22; }
 
 style p +neko-tree-text { color: #ffffff; }
 style div +neko-tree-arrow {
-  width: 12px;
-  height: 12px;
+  width: 16px;
+  height: 16px;
   justify-content: center;
   align-items: center;
   align-self: center;
@@ -74,8 +77,14 @@ def tree-view {
   input item = {};
   // Whether this item starts open. Its children start closed.
   input open = false;
+  // Whether only the arrow opens and closes branches. Otherwise the whole
+  // line does.
+  input arrow-toggle = false;
 
   state expanded = $open;
+  // Whether the pointer is over the arrow. Clicks on the arrow also reach
+  // the line around it, which then does not select the item.
+  state on-arrow = false;
 
   layout div {
     class neko-tree-view;
@@ -87,13 +96,17 @@ def tree-view {
       class neko-tree-branch if $branch;
       class neko-open if $expanded;
       on click {
-        set expanded = $branch and not $expanded;
-        emit { name: $name, value: default($item.value, $item.label) };
+        set expanded = if $arrow-toggle then $expanded else ($branch and not $expanded);
+        emit { name: $name, value: default($item.value, $item.label) }
+          if not ($arrow-toggle and $on-arrow);
       }
       // An arrow drawn from two borders, so that it does not depend on the
       // font. It turns to point down while the branch is open.
       with div {
         class neko-tree-arrow;
+        on hover { set on-arrow = true; }
+        on leave { set on-arrow = false; }
+        on click if $arrow-toggle and $branch { set expanded = not $expanded; }
         with div if $branch {
           class neko-tree-chevron;
           rotation: if $expanded then 45 else -45 target;
@@ -108,6 +121,7 @@ def tree-view {
       with tree-view for local child of $children {
         name: $name;
         item: $child;
+        arrow-toggle: $arrow-toggle;
       }
     }
   }

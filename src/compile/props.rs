@@ -143,6 +143,7 @@ known_props! {
     SCROLLBAR_COLOR = "scrollbar-color",
     SCROLLBAR_THUMB_COLOR = "scrollbar-thumb-color",
     SCROLL_FOLLOW = "scroll-follow",
+    SCROLL_LOCK = "scroll-lock",
 }
 
 /// Native widget kinds.

@@ -13,6 +13,9 @@
 //   // A chat that shows the newest message whenever one arrives.
 //   with scroll-pane { follow: bottom; height: 300px; /* ... */ }
 //
+//   // The same, unless the user scrolled up to read older messages.
+//   with scroll-pane { lock: bottom; height: 300px; /* ... */ }
+//
 // The content scrolls with the mouse wheel (hold Shift to scroll sideways),
 // by dragging the scrollbars, and, with `drag: true`, by dragging the content.
 // Give it an `id` to keep the scroll position when the UI is rebuilt.
@@ -41,6 +44,9 @@ def scroll-pane {
   // whose new lines come last, `top` for a list whose newest items come
   // first, or `null` or `false` to stay where the user scrolled.
   input follow = null;
+  // Like `follow`, but only while the view is already at that edge: a user
+  // who scrolled away to read is left there. `bottom` suits a chat log.
+  input lock = null;
 
   layout div {
     class neko-scroll-pane;
@@ -48,6 +54,7 @@ def scroll-pane {
     overflow-y: if $vertical then "scroll" else "clip";
     drag-scroll: $drag;
     scroll-follow: $follow;
+    scroll-lock: $lock;
     output;
   }
 }
