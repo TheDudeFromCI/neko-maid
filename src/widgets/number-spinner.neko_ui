@@ -58,7 +58,7 @@ def number-spinner {
     with button {
       class neko-number-spinner-button;
       disabled: $at-min;
-      on class-added(down) {
+      on click {
         // Rounded, so steps like 0.1 do not drift.
         set count = round(($count - $step) * 1000000) / 1000000;
         set count = if $min != null then max($count, $min) else $count;
@@ -75,7 +75,7 @@ def number-spinner {
     with button {
       class neko-number-spinner-button;
       disabled: $at-max;
-      on class-added(down) {
+      on click {
         set count = round(($count + $step) * 1000000) / 1000000;
         set count = if $max != null then min($count, $max) else $count;
         emit { name: $name, value: $count };

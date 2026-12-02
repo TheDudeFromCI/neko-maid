@@ -329,23 +329,10 @@ impl Parser {
                 Ok(BodyItem::Output(name, span))
             }
             "on" => Ok(BodyItem::On(self.trigger(span)?)),
-            "emit" => {
-                let value = self.expr()?;
-                self.expect_word("on")?;
-                let on = Some(self.ident("an interaction name such as `down` or `changed`")?);
-                let condition = if self.eat_word("if") {
-                    Some(self.expr()?)
-                } else {
-                    None
-                };
-                self.expect(&Tok::Semi)?;
-                Ok(BodyItem::Emit(EmitStmt {
-                    value,
-                    on,
-                    condition,
-                    span,
-                }))
-            }
+            "emit" => Err(NekoError::new(
+                span,
+                "`emit` must be inside of an `on` block, such as `on click { emit \"saved\"; }`",
+            )),
             "style" => Ok(BodyItem::Style(self.style_block(span)?)),
             _ => Err(NekoError::new(
                 span,
@@ -497,7 +484,6 @@ impl Parser {
         };
         Ok(EmitStmt {
             value,
-            on: None,
             condition,
             span,
         })

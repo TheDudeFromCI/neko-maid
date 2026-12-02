@@ -86,7 +86,7 @@ def dropdown {
 
     with button {
       class neko-dropdown-button;
-      on class-added(down) { set open = not $open; }
+      on click { set open = not $open; }
       with p {
         class neko-dropdown-text;
         text: if $selected == null then $placeholder
@@ -104,7 +104,7 @@ def dropdown {
       with button for local option of $options {
         class neko-dropdown-option;
         class neko-selected if $option == $selected;
-        on class-added(down) {
+        on click {
           // Emitted first, as `set` changes `$selected` right away.
           emit { name: $name, value: $option } if $option != $selected;
           set open = false;

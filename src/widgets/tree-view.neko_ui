@@ -61,7 +61,7 @@ def tree-view {
       class neko-tree-item;
       class neko-tree-branch if $branch;
       class neko-open if $expanded;
-      on class-added(down) {
+      on click {
         set expanded = $branch and not $expanded;
         emit { name: $name, value: default($item.value, $item.label) };
       }

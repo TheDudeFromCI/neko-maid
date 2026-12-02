@@ -447,12 +447,12 @@ def number-spinner {
 
   layout div {
     with button {
-      on class-added(down) { set count = $count - 1; }
+      on click { set count = $count - 1; }
       with p { text: "-"; }
     }
     with p { text: $count; }
     with button {
-      on class-added(down) { set count = $count + 1; }
+      on click { set count = $count + 1; }
       with p { text: "+"; }
     }
   }
@@ -605,31 +605,20 @@ Events are values sent between the engine and the UI. They can be any type.
 
 ### Emitting events from the UI
 
-`emit <value> on <interaction> [if <condition>];` sends an event when the
-user interacts with an interactive element (`button`, `slider`, `text-input`,
-`checkbox`). Disabled elements do not emit events.
+`emit <value> [if <condition>];` inside an `on` block sends an event. Most
+often, the block is one of the [interaction triggers](#triggers), which run
+when the user does something to the element. Disabled elements do not react
+to interactions.
 
 ```nekomaid
 layout button {
-  emit "button pressed" on down;
+  on click { emit "button pressed"; }
 }
 
 layout slider {
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
 }
 ```
-
-| Interaction | When                                                    |
-| ----------- | ------------------------------------------------------- |
-| `down`      | The pointer was pressed on the element.                 |
-| `up`        | The pointer was released after pressing the element.    |
-| `click`     | The pointer was pressed and released over the element.  |
-| `hover`     | The pointer entered the element.                        |
-| `leave`     | The pointer left the element.                           |
-| `changed`   | The user changed the element's `$value`.                |
-| `submit`    | Enter was pressed in a text input. Ctrl+Enter in a multiline one. |
-| `focus`     | The element gained keyboard focus.                      |
-| `blur`      | The element lost keyboard focus.                        |
 
 Emitted events are sent to the engine as `NekoEvent` messages, and also
 trigger the UI's own `on event` blocks.
@@ -674,6 +663,21 @@ on <trigger> [local <name>] [if <condition>] {
 | `animation-stop`     | An animation of the element stops for any reason: it ends, or it is stopped by `play none` or by being played again. Also `animation-stop(name)`. | The animation name |
 | `property-changed(name)` | The property's shown value changes, including by animations. | The new value |
 | `target-changed(name)` | The property's [target](#targets) changes. Animations do not change targets. | The new target |
+
+The user's interactions with an element are triggers too. Their `local` is the
+element's `$value`, for elements that have one, and `null` otherwise.
+
+| Trigger   | Fires when                                                         | Works on |
+| --------- | ------------------------------------------------------------------ | -------- |
+| `down`    | The pointer was pressed on the element. Also `press`.               | Any element |
+| `up`      | The pointer was released after pressing the element. Also `release`. | Any element |
+| `click`   | The pointer was pressed and released over the element.             | Any element |
+| `hover`   | The pointer entered the element. Also `enter`.                     | Any element |
+| `leave`   | The pointer left the element.                                      | Any element |
+| `changed` | The user changed the element's `$value`. (Without parentheses; `changed(expr)` watches an expression.) | `slider`, `text-input`, `checkbox` |
+| `submit`  | Enter was pressed in a text input. Ctrl+Enter in a multiline one.  | `text-input` |
+| `focus`   | The element gained keyboard focus.                                 | `text-input` |
+| `blur`    | The element lost keyboard focus.                                   | `text-input` |
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.

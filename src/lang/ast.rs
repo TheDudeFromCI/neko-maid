@@ -109,8 +109,6 @@ pub enum BodyItem {
     Id(Ident),
     /// `on trigger ... { }`
     On(Trigger),
-    /// `emit expr on interaction [if expr];`
-    Emit(EmitStmt),
     /// A nested `style` (Not valid inside layouts or widgets.)
     Style(StyleBlock),
 }
@@ -135,8 +133,6 @@ pub struct PropAssign {
 pub struct EmitStmt {
     /// The emitted value.
     pub value: Expr,
-    /// The interaction that triggers the emit. `None` inside of `on` blocks.
-    pub on: Option<Ident>,
     /// An optional condition.
     pub condition: Option<Expr>,
     /// The location.

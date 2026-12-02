@@ -115,7 +115,7 @@ def dropdown {
       width: 100%;
       justify-content: space-between;
       align-items: center;
-      emit { set: $open-variable, value: not $open } on click;
+      on click { emit { set: $open-variable, value: not $open }; }
 
       with p { text: $selected; }
       with p { text: if $open then "▲" else "▼"; font-size: 14px; color: #a89fc8; }
@@ -137,8 +137,8 @@ def dropdown {
 
       with button for local option of $options {
         background-color: if $option == $selected then #524886 else null;
-        emit { set: $variable, value: $option } on click;
-        emit { set: $open-variable, value: false } on click;
+        on click { emit { set: $variable, value: $option }; }
+        on click { emit { set: $open-variable, value: false }; }
 
         with p { text: $option; }
       }
@@ -200,7 +200,7 @@ layout div {
       value: $username;
       placeholder: $t.name-placeholder;
       max-length: 20;
-      emit { set: "username", value: $value } on changed;
+      on changed { emit { set: "username", value: $value }; }
     }
   }
 
@@ -212,7 +212,7 @@ layout div {
       max: 20;
       step: 1;
       value: $count;
-      emit { set: "count", value: $value } on changed;
+      on changed { emit { set: "count", value: $value }; }
     }
     with p { text: $count; }
   }
@@ -223,7 +223,7 @@ layout div {
     with checkbox {
       value: $formal;
       class checked if $value;
-      emit { set: "formal", value: $value } on changed;
+      on changed { emit { set: "formal", value: $value }; }
     }
   }
 
@@ -235,23 +235,23 @@ layout div {
     row-gap: 8px;
 
     with button {
-      emit { log: { key: "welcome", name: $username, formal: $formal } } on click;
+      on click { emit { log: { key: "welcome", name: $username, formal: $formal } }; }
       with p { text: $t.actions.welcome; }
     }
     with button {
-      emit { log: { key: "found", name: $username, count: $count } } on click;
+      on click { emit { log: { key: "found", name: $username, count: $count } }; }
       with p { text: $t.actions.found; }
     }
     with button {
-      emit { log: { key: "quest", quest: len($log) % 3 } } on click;
+      on click { emit { log: { key: "quest", quest: len($log) % 3 } }; }
       with p { text: $t.actions.quest; }
     }
     with button {
-      emit { log: { key: "mail", count: $count } } on click;
+      on click { emit { log: { key: "mail", count: $count } }; }
       with p { text: $t.actions.mail; }
     }
     with button {
-      emit { set: "log", value: [] } on click;
+      on click { emit { set: "log", value: [] }; }
       with p { text: $t.actions.clear; }
     }
   }

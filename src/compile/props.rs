@@ -242,6 +242,23 @@ pub enum InteractionKind {
 }
 
 impl InteractionKind {
+    /// Whether the interaction can happen on a native widget.
+    pub(crate) fn works_on(self, native: NativeKind) -> bool {
+        match self {
+            Self::Down | Self::Up | Self::Click | Self::Hover | Self::Leave => true,
+            Self::Changed => native.has_value(),
+            Self::Submit | Self::Focus | Self::Blur => native == NativeKind::TextInput,
+        }
+    }
+
+    /// Where the interaction can happen, for error messages.
+    pub(crate) fn works_on_hint(self) -> &'static str {
+        match self {
+            Self::Changed => "it fires on slider, text-input and checkbox elements",
+            _ => "it fires on text-input elements",
+        }
+    }
+
     /// Parses an interaction name.
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Some(match name {

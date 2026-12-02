@@ -90,11 +90,11 @@ layout div {
 }
 
 layout button {
-  emit "pressed" on down;
+  on down { emit "pressed"; }
 }
 
 layout slider {
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
 }
 
 layout p {
@@ -150,8 +150,9 @@ fn locals_can_be_declared_in_any_order() {
 fn errors() {
     assert!(err("layout div { width: $nope; }").contains("unknown variable `$nope`"));
     assert!(err("layout nope;").contains("unknown widget `nope`"));
-    assert!(err("layout div { emit 1 on down; }").contains("interactive"));
-    assert!(err("layout button { emit 1 on wiggle; }").contains("unknown interaction"));
+    assert!(err("layout div { on submit { emit 1; } }").contains("never fires"));
+    assert!(err("layout button { on changed { emit 1; } }").contains("never fires"));
+    assert!(err("layout button { on wiggle { emit 1; } }").contains("unknown trigger"));
     assert!(err("def a { layout b; } def b { layout a; }").contains("cannot contain themselves"));
     assert!(err("def a { layout div; } layout a { with p; }").contains("no default output"));
     assert!(

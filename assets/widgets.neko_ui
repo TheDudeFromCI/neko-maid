@@ -104,13 +104,13 @@ layout div {
       column-gap: 8px;
       with button {
         class action;
-        emit "reset" on click;
+        on click { emit "reset"; }
         with p { text: "Reset"; }
         with tooltip { text: "Starts the bar over."; }
       }
       with button {
         class action;
-        emit "log" on click;
+        on click { emit "log"; }
         with p { text: "Log"; }
         with tooltip { text: "Adds a line to the log."; class neko-tooltip-below; }
       }
@@ -143,7 +143,7 @@ layout div {
       multiline: true;
       height: 120px;
       placeholder: "Notes... (Ctrl+Enter to save)";
-      emit { notes: $value } on submit;
+      on submit { emit { notes: $value }; }
     }
     with p {
       width: 260px;

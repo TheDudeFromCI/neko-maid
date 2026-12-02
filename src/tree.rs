@@ -203,7 +203,7 @@ impl NekoUITree {
     }
 
     /// Sets the `$value` of an interactive element in this tree, as if the
-    /// user had changed it. Its `emit ... on changed` statements run.
+    /// user had changed it. Its `on changed` blocks run.
     pub fn set_element_value(&mut self, element: &NekoElement, value: impl Into<Value>) {
         if let Some(rt) = &mut self.runtime {
             rt.set_intrinsic(element.id, value.into());

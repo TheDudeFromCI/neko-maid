@@ -29,7 +29,7 @@ use arena::{Arena, Id};
 
 use crate::compile::expr::{CExpr, ExprSrc, eval};
 use crate::compile::props::{InteractionKind, NativeKind, PropId};
-use crate::compile::{EmitTpl, PlayTpl, Program, TriggerTpl};
+use crate::compile::{PlayTpl, Program, TriggerKind, TriggerTpl};
 use crate::value::Value;
 
 /// A bound value source: a constant or a cell.
@@ -244,15 +244,6 @@ pub(crate) struct BoundTrigger {
     pub frame: Id,
 }
 
-/// A bound emit.
-#[derive(Debug, Clone)]
-pub(crate) struct BoundEmit {
-    /// The template.
-    pub tpl: Arc<EmitTpl>,
-    /// The frame the emit was declared in.
-    pub frame: Id,
-}
-
 /// An animation track of an element. Each `play` starts a track; for each
 /// property, the most recently started track wins.
 #[derive(Debug, Clone)]
@@ -424,8 +415,6 @@ pub(crate) struct Elem {
     pub children: Vec<FragItem>,
     /// `on` blocks.
     pub triggers: Vec<BoundTrigger>,
-    /// `emit` statements.
-    pub emits: Vec<BoundEmit>,
     /// The `$value` cell, for interactive widgets.
     pub intrinsic: Option<Id>,
     /// The last resolved `value` property.
@@ -977,30 +966,25 @@ impl Runtime {
         self.refresh_class(elem, id);
     }
 
-    /// Runs the `emit` statements of an element for an interaction.
+    /// Fires the `on` blocks of an element for an interaction. Their
+    /// `local` is the element's `$value`, if it has one.
     pub fn interact(&mut self, elem: Id, kind: InteractionKind) {
         let Some(e) = self.elems.get(elem) else {
             return;
         };
-        let entity = e.entity;
-        let emits: SmallVec<[BoundEmit; 2]> = e
-            .emits
+        let fired: SmallVec<[u16; 2]> = e
+            .triggers
             .iter()
-            .filter(|b| b.tpl.on == kind)
-            .cloned()
+            .enumerate()
+            .filter(|(_, t)| t.tpl.kind == TriggerKind::Interaction(kind))
+            .map(|(i, _)| i as u16)
             .collect();
-        for b in emits {
-            if let Some(c) = &b.tpl.condition
-                && !self.eval_in(c, b.frame, None).truthy()
-            {
-                continue;
-            }
-            let value = self.eval_in(&b.tpl.value, b.frame, None);
-            self.outgoing.push(OutgoingEvent {
-                entity,
-                value: value.clone(),
-            });
-            self.pending_events.push_back(value);
+        if fired.is_empty() {
+            return;
+        }
+        let arg = self.intrinsic(elem).cloned().unwrap_or_default();
+        for t in fired {
+            self.fire_trigger(elem, t, arg.clone());
         }
     }
 

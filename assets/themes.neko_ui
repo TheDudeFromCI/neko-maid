@@ -25,10 +25,10 @@ layout menu-screen {
     with div {
       class menu-list;
 
-      with menu-button { text: "Continue"; emit "continue" on click; }
-      with menu-button { text: "New Game"; emit "new game" on click; }
-      with menu-button { text: "Load Game"; emit "load game" on click; }
-      with menu-button { text: "Quit"; emit "quit" on click; }
+      with menu-button { text: "Continue"; on click { emit "continue"; } }
+      with menu-button { text: "New Game"; on click { emit "new game"; } }
+      with menu-button { text: "Load Game"; on click { emit "load game"; } }
+      with menu-button { text: "Quit"; on click { emit "quit"; } }
     }
 
     with div {
@@ -54,19 +54,19 @@ layout menu-screen {
       with button {
         class theme-choice;
         class active if @theme == "arcade";
-        emit { arg: "theme", value: "arcade" } on click;
+        on click { emit { arg: "theme", value: "arcade" }; }
         with p { class theme-choice-label; text: "Arcade"; }
       }
       with button {
         class theme-choice;
         class active if @theme == "parchment";
-        emit { arg: "theme", value: "parchment" } on click;
+        on click { emit { arg: "theme", value: "parchment" }; }
         with p { class theme-choice-label; text: "Parchment"; }
       }
       with button {
         class theme-choice;
         class active if @theme == "glass";
-        emit { arg: "theme", value: "glass" } on click;
+        on click { emit { arg: "theme", value: "glass" }; }
         with p { class theme-choice-label; text: "Glass"; }
       }
     }

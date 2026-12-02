@@ -353,7 +353,7 @@ fn native_classes_and_emits() {
 style button +hover { background-color: gray; }
 style button +down { background-color: black; }
 layout button {
-  emit "button pressed" on down;
+  on down { emit "button pressed"; }
   with p { text: "click"; }
 }
 layout p {
@@ -389,7 +389,7 @@ fn disabled_elements() {
     let mut r = rt(r#"
 var locked = true;
 style button +disabled { background-color: gray; }
-layout button { disabled: $locked; emit "x" on click; }
+layout button { disabled: $locked; on click { emit "x"; } }
 "#);
     let b = elems(&r)[0];
     assert!(!r.is_enabled(b));
@@ -405,7 +405,7 @@ fn slider_values() {
 var volume = 0.25;
 layout slider {
   value: $volume;
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
   with p { text: "Volume: " + $value; }
 }
 "#);
@@ -1331,23 +1331,26 @@ def number-spinner {
 
   layout div {
     with button {
-      on class-added(down) { set count = $count - 1; }
+      on click { set count = $count - 1; }
       with p { text: "-"; }
     }
     with p { text: $count; }
     with button {
-      on class-added(down) { set count = $count + 1; emit $count; }
+      on click { set count = $count + 1; emit $count; }
       with p { text: "+"; }
     }
   }
 }
 "#;
 
-/// Presses a button: adds and removes the `down` class.
+/// Clicks a button, as the input system does.
 fn press(r: &mut Runtime, button: Id) {
     r.set_native_class(button, native_class::DOWN, true);
+    r.interact(button, InteractionKind::Down);
     r.update(0.0);
     r.set_native_class(button, native_class::DOWN, false);
+    r.interact(button, InteractionKind::Up);
+    r.interact(button, InteractionKind::Click);
     r.update(0.0);
 }
 
@@ -1397,7 +1400,7 @@ def toggle {
   state on = false;
   layout button {
     class active if $on;
-    on class-added(down) { set on = not $on; }
+    on click { set on = not $on; }
     on changed($on) local v { emit "toggled " + $v; }
     with p if $on { text: "on"; }
   }
@@ -1455,4 +1458,23 @@ layout counter;
 "#);
     r.update(0.0);
     assert!(r.reported.iter().any(|m| m.contains("`set`s in one frame")));
+}
+
+#[test]
+fn interaction_triggers_run_any_action() {
+    let mut r = rt(r#"
+layout slider {
+  on hover { background-color: red; }
+  on changed local v if $v > 0.5 { emit "high " + $v; }
+}
+"#);
+    let s = elems(&r)[0];
+    r.interact(s, InteractionKind::Hover);
+    r.update(0.0);
+    assert_eq!(get(&r, s, "background-color"), Value::from("red"));
+    r.set_intrinsic(s, Value::Number(0.2));
+    r.set_intrinsic(s, Value::Number(0.75));
+    r.update(0.0);
+    let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
+    assert_eq!(events, [Value::from("high 0.75")]);
 }

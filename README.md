@@ -55,7 +55,7 @@ layout div {
   }
 
   with button {
-    emit "toggle god mode" on click;
+    on click { emit "toggle god mode"; }
     with p { text: if $god-mode then "Mortal" else "God Mode"; }
   }
 }

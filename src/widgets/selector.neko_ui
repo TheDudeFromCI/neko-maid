@@ -53,7 +53,7 @@ def selector {
     with button for local option of $options {
       class neko-selector-option;
       class neko-selected if $option == $selected;
-      on class-added(down) if $option != $selected {
+      on click if $option != $selected {
         set selected = $option;
         emit { name: $name, value: $option };
       }

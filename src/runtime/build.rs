@@ -21,8 +21,6 @@ struct Fwd {
     classes: Vec<(u16, Option<BSrc>)>,
     /// Forwarded triggers.
     triggers: Vec<BoundTrigger>,
-    /// Forwarded emits.
-    emits: Vec<BoundEmit>,
     /// Widget names of the chain.
     names: SmallVec<[u16; 2]>,
     /// Widget levels of the chain.
@@ -335,7 +333,7 @@ impl Runtime {
             None => ctx.frame,
         };
 
-        // Bind fields, classes, triggers and emits in the body frame.
+        // Bind fields, classes and triggers in the body frame.
         for (p, src) in &tpl.fields {
             if fwd.fields.iter().any(|(q, _)| q == p) {
                 continue;
@@ -356,12 +354,6 @@ impl Runtime {
         for t in &tpl.triggers {
             fwd.triggers.push(BoundTrigger {
                 tpl: t.clone(),
-                frame,
-            });
-        }
-        for e in &tpl.emits {
-            fwd.emits.push(BoundEmit {
-                tpl: e.clone(),
                 frame,
             });
         }
@@ -518,7 +510,6 @@ impl Runtime {
             in_dirty_list: false,
             children: Vec::new(),
             triggers: fwd.triggers,
-            emits: fwd.emits,
             intrinsic: fwd.intrinsic,
             value_prop: Value::Null,
         });
@@ -645,6 +636,7 @@ impl Runtime {
                 }
                 TriggerKind::ClassAdded(_)
                 | TriggerKind::ClassRemoved(_)
+                | TriggerKind::Interaction(_)
                 | TriggerKind::AnimationEnd(_)
                 | TriggerKind::AnimationStop(_) => {}
             }

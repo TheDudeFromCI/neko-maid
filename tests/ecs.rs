@@ -143,8 +143,8 @@ fn buttons_emit_events() {
         r#"
 style button +hover { background-color: #808080; }
 layout button {
-  emit "button pressed" on down;
-  emit "clicked" on click;
+  on down { emit "button pressed"; }
+  on click { emit "clicked"; }
   with p { text: "Click me"; }
 }
 layout p {
@@ -190,7 +190,7 @@ fn engine_events_and_disabled_buttons() {
         &mut app,
         r#"
 var locked = true;
-layout button { disabled: $locked; emit "x" on down; }
+layout button { disabled: $locked; on down { emit "x"; } }
 layout p {
   text: "-";
   on event local e { text: "got " + $e; }
@@ -249,7 +249,7 @@ layout div {
   with text-input if $open {
     id callsign;
     value: "A";
-    emit "focused" on focus;
+    on focus { emit "focused"; }
   }
 }
 "#;
@@ -746,7 +746,7 @@ fn multiline_text_inputs_take_new_lines() {
         r#"
 layout text-input {
   multiline: true;
-  emit $value on submit;
+  on submit { emit $value; }
 }
 "#,
     );
@@ -786,7 +786,10 @@ layout text-input {
 #[test]
 fn single_line_text_inputs_submit_on_enter() {
     let mut app = app();
-    let tree = spawn(&mut app, r#"layout text-input { emit $value on submit; }"#);
+    let tree = spawn(
+        &mut app,
+        r#"layout text-input { on submit { emit $value; } }"#,
+    );
     let input = app
         .world_mut()
         .query_filtered::<Entity, With<Button>>()

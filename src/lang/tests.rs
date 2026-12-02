@@ -173,11 +173,11 @@ layout div {
 }
 
 layout button {
-  emit "button pressed" on down;
+  on down { emit "button pressed"; }
 }
 
 layout slider {
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
 }
 
 layout toast {
@@ -439,6 +439,9 @@ fn widget_state() {
 
     // A property named `set` is still a property.
     parse("layout div { on load { set: 1; } }").unwrap();
+
+    let err = parse("layout button { emit 1 on click; }").unwrap_err();
+    assert!(err.message.contains("`on` block"), "{}", err.message);
 
     let err = parse("state x = 5;").unwrap_err();
     assert!(err.message.contains("def"), "{}", err.message);
