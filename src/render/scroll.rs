@@ -106,6 +106,9 @@ pub(crate) fn wheel_scroll(
 pub(crate) struct ScrollDragState {
     /// The ongoing drag.
     drag: Option<ScrollDrag>,
+    /// Whether the current press started on a scrollbar, which then does
+    /// not drag the container.
+    on_scrollbar: bool,
 }
 
 impl ScrollDragState {
@@ -142,6 +145,7 @@ pub(crate) fn drag_scroll(
     let Some(mouse) = mouse else {
         return;
     };
+    let on_scrollbar = state.on_scrollbar;
     let drag = &mut state.drag;
     if !mouse.pressed(MouseButton::Left) {
         *drag = None;
@@ -149,8 +153,9 @@ pub(crate) fn drag_scroll(
     }
 
     if mouse.just_pressed(MouseButton::Left) {
-        // Dragging a slider moves the slider, not its container.
-        if widgets.iter().any(|w| w.dragging) {
+        // Dragging a slider moves the slider, not its container, and so does
+        // dragging a scrollbar.
+        if widgets.iter().any(|w| w.dragging) || on_scrollbar {
             return;
         }
         let enabled = |el: &NekoElement| {
@@ -197,5 +202,304 @@ pub(crate) fn drag_scroll(
     let new = (d.start_scroll - moved).clamp(Vec2::ZERO, max_scroll(computed));
     if new != scroll.0 {
         scroll.0 = new;
+    }
+}
+
+/// The scrollbars drawn in the gutter that `scrollbar-width` reserves.
+#[derive(Component, Debug, Default)]
+pub(crate) struct NekoScrollbars {
+    /// The track of each axis, `[x, y]`. The thumb is the track's child.
+    pub tracks: [Option<(Entity, Entity)>; 2],
+}
+
+/// A track or thumb of a scrollbar.
+#[derive(Component, Debug)]
+pub(crate) struct ScrollbarPart;
+
+/// The width of the scrollbar gutter, in logical pixels.
+fn gutter(node: &Node) -> f32 {
+    node.scrollbar_width.max(0.0)
+}
+
+/// The geometry of a scrollbar along one axis, in logical pixels.
+#[derive(Debug, Clone, Copy)]
+struct BarGeometry {
+    /// The length of the track.
+    track: f32,
+    /// The length of the thumb.
+    thumb: f32,
+    /// Where the thumb starts on the track.
+    offset: f32,
+    /// The largest scroll position.
+    max: f32,
+}
+
+/// Computes the scrollbar of one axis of a scroll container.
+fn bar_geometry(computed: &ComputedNode, scroll: Vec2, axis: usize, width: f32) -> BarGeometry {
+    let s = computed.inverse_scale_factor;
+    let size = computed.size * s;
+    let content = computed.content_size * s;
+    let border = computed.border;
+    let borders = Vec2::new(border.left + border.right, border.top + border.bottom) * s;
+    let gutters = computed.scrollbar_size * s;
+    // The visible part of the content, and the track along it.
+    let view = size - borders - gutters;
+    // `scrollbar_size` is the space each bar takes: the vertical bar's
+    // width in `x`, and the horizontal bar's height in `y`. A track is only
+    // shortened by the other bar.
+    let track = (size - borders)[axis] - gutters[axis];
+    let max = max_scroll(computed)[axis];
+    let ratio = if content[axis] > 0.0 {
+        (view[axis] / content[axis]).min(1.0)
+    } else {
+        1.0
+    };
+    let thumb = (track * ratio).max((width * 2.0).min(track));
+    let offset = if max > 0.0 {
+        (track - thumb) * (scroll[axis] / max).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    BarGeometry {
+        track,
+        thumb,
+        offset,
+        max,
+    }
+}
+
+/// Creates, places and colors the scrollbars of scroll containers with a
+/// `scrollbar-width`. They are children of the container, moved along with
+/// its scroll position so that they stay in place.
+#[allow(clippy::type_complexity)]
+pub(crate) fn scrollbars(
+    mut commands: Commands,
+    panes: Query<(
+        Entity,
+        &NekoElement,
+        &Node,
+        &ComputedNode,
+        &ScrollPosition,
+        Option<&NekoScrollbars>,
+    )>,
+    mut parts: Query<
+        (&mut Node, &mut BackgroundColor, &mut BorderRadius),
+        (With<ScrollbarPart>, Without<NekoElement>),
+    >,
+    trees: Query<&NekoUITree>,
+) {
+    for (entity, el, node, computed, scroll, bars) in &panes {
+        let width = gutter(node);
+        let axes = scroll_axes(node);
+        let want = [axes.x && width > 0.0, axes.y && width > 0.0];
+        if !want[0] && !want[1] {
+            if let Some(bars) = bars {
+                for (track, _) in bars.tracks.iter().flatten() {
+                    commands.entity(*track).try_despawn();
+                }
+                commands.entity(entity).remove::<NekoScrollbars>();
+            }
+            continue;
+        }
+        let Some(bars) = bars else {
+            let mut tracks = [None, None];
+            for (axis, t) in tracks.iter_mut().enumerate() {
+                if !want[axis] {
+                    continue;
+                }
+                let track = commands
+                    .spawn((
+                        ScrollbarPart,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            ..default()
+                        },
+                        RelativeCursorPosition::default(),
+                        ChildOf(entity),
+                    ))
+                    .id();
+                let thumb = commands
+                    .spawn((
+                        ScrollbarPart,
+                        Node {
+                            position_type: PositionType::Absolute,
+                            ..default()
+                        },
+                        RelativeCursorPosition::default(),
+                        ChildOf(track),
+                    ))
+                    .id();
+                *t = Some((track, thumb));
+            }
+            // Placed on the next frame, once the parts exist.
+            commands.entity(entity).insert(NekoScrollbars { tracks });
+            continue;
+        };
+
+        let resolve = |p| {
+            trees
+                .get(el.tree)
+                .ok()
+                .and_then(|t| t.runtime.as_ref())
+                .and_then(|rt| rt.resolve(el.id, p))
+                .and_then(Value::as_color)
+        };
+        let track_color = resolve(props::SCROLLBAR_COLOR).unwrap_or(Color::NONE);
+        let thumb_color =
+            resolve(props::SCROLLBAR_THUMB_COLOR).unwrap_or(Color::srgba(1.0, 1.0, 1.0, 0.4));
+        let s = computed.inverse_scale_factor;
+        let size = computed.size * s;
+        let border = computed.border;
+        let inner = size - Vec2::new(border.left + border.right, border.top + border.bottom) * s;
+
+        for axis in 0..2 {
+            let Some((track, thumb)) = bars.tracks[axis] else {
+                continue;
+            };
+            let g = bar_geometry(computed, scroll.0, axis, width);
+            let radius = BorderRadius::all(Val::Px(width / 2.0));
+            if let Ok((mut n, mut bg, mut r)) = parts.get_mut(track) {
+                // Children move with the scroll position, so the track is
+                // moved back by it.
+                let (left, top, w, h) = if axis == 1 {
+                    (scroll.x + inner.x - width, scroll.y, width, g.track)
+                } else {
+                    (scroll.x, scroll.y + inner.y - width, g.track, width)
+                };
+                let display = if g.max > 0.0 {
+                    Display::Flex
+                } else {
+                    Display::None
+                };
+                n.set_if_neq(Node {
+                    position_type: PositionType::Absolute,
+                    display,
+                    left: Val::Px(left),
+                    top: Val::Px(top),
+                    width: Val::Px(w),
+                    height: Val::Px(h),
+                    ..default()
+                });
+                bg.set_if_neq(BackgroundColor(track_color));
+                r.set_if_neq(radius);
+            }
+            if let Ok((mut n, mut bg, mut r)) = parts.get_mut(thumb) {
+                let (left, top, w, h) = if axis == 1 {
+                    (0.0, g.offset, width, g.thumb)
+                } else {
+                    (g.offset, 0.0, g.thumb, width)
+                };
+                n.set_if_neq(Node {
+                    position_type: PositionType::Absolute,
+                    left: Val::Px(left),
+                    top: Val::Px(top),
+                    width: Val::Px(w),
+                    height: Val::Px(h),
+                    ..default()
+                });
+                bg.set_if_neq(BackgroundColor(thumb_color));
+                r.set_if_neq(radius);
+            }
+        }
+    }
+}
+
+/// An ongoing drag of a scrollbar's thumb.
+#[derive(Debug)]
+pub(crate) struct ThumbDrag {
+    /// The scroll container.
+    pane: Entity,
+    /// The axis, 0 for x and 1 for y.
+    axis: usize,
+    /// The pointer position on the track when the drag started, from -0.5
+    /// to 0.5.
+    start: f32,
+    /// The scroll position when the drag started.
+    start_scroll: f32,
+}
+
+/// Scrolls by dragging a scrollbar's thumb, or pressing its track.
+pub(crate) fn scrollbar_drag(
+    mouse: Option<Res<ButtonInput<MouseButton>>>,
+    mut drag: Local<Option<ThumbDrag>>,
+    mut panes: Query<(&ComputedNode, &Node, &NekoScrollbars, &mut ScrollPosition)>,
+    cursors: Query<&RelativeCursorPosition, With<ScrollbarPart>>,
+    mut state: ResMut<ScrollDragState>,
+    pane_entities: Query<(Entity, &NekoScrollbars)>,
+) {
+    let Some(mouse) = mouse else {
+        return;
+    };
+    if !mouse.pressed(MouseButton::Left) {
+        *drag = None;
+        return;
+    }
+    let along = |c: &RelativeCursorPosition, axis: usize| c.normalized.map(|n| n[axis]);
+
+    if mouse.just_pressed(MouseButton::Left) {
+        *drag = None;
+        for (pane, bars) in &pane_entities {
+            for (axis, t) in bars.tracks.iter().enumerate() {
+                let Some((track, thumb)) = *t else { continue };
+                let Ok(cursor) = cursors.get(track) else {
+                    continue;
+                };
+                if !cursor.cursor_over {
+                    continue;
+                }
+                let Some(pos) = along(cursor, axis) else {
+                    continue;
+                };
+                let Ok((computed, node, _, mut scroll)) = panes.get_mut(pane) else {
+                    continue;
+                };
+                let on_thumb = cursors.get(thumb).is_ok_and(|c| c.cursor_over);
+                if !on_thumb {
+                    // Pressing the track moves the thumb's center there.
+                    let g = bar_geometry(computed, scroll.0, axis, gutter(node));
+                    let free = g.track - g.thumb;
+                    if free > 0.0 {
+                        let t = ((pos + 0.5) * g.track - g.thumb / 2.0) / free;
+                        scroll.0[axis] = (t * g.max).clamp(0.0, g.max);
+                    }
+                }
+                *drag = Some(ThumbDrag {
+                    pane,
+                    axis,
+                    start: pos,
+                    start_scroll: scroll.0[axis],
+                });
+                // Not a click or a drag of the container.
+                state.drag = None;
+                state.on_scrollbar = true;
+                return;
+            }
+        }
+        state.on_scrollbar = false;
+        return;
+    }
+
+    let Some(d) = drag.as_ref() else {
+        return;
+    };
+    let Ok((computed, node, bars, mut scroll)) = panes.get_mut(d.pane) else {
+        *drag = None;
+        return;
+    };
+    let Some((track, _)) = bars.tracks[d.axis] else {
+        return;
+    };
+    let Some(pos) = cursors.get(track).ok().and_then(|c| along(c, d.axis)) else {
+        return;
+    };
+    let g = bar_geometry(computed, scroll.0, d.axis, gutter(node));
+    let free = g.track - g.thumb;
+    if free <= 0.0 {
+        return;
+    }
+    let moved = (pos - d.start) * g.track / free * g.max;
+    let new = (d.start_scroll + moved).clamp(0.0, g.max);
+    if scroll.0[d.axis] != new {
+        scroll.0[d.axis] = new;
     }
 }

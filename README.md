@@ -103,19 +103,26 @@ cargo run --example widgets
 - Global variables set from the engine, plus local variables and
   expressions with lists, dicts, math, conditions and builtin functions.
 - Reusable widgets with inputs, named outputs, and `state` that the
-  widget's own `on` blocks can change with `set`.
+  widget's own `on` blocks can change with `set`, and that follows the
+  variables given to it, so the engine can change it too.
 - `if` conditions and `for` loops on elements, conditional classes and
   conditional styles.
 - Native widgets: `div`, `p`, `span`, `img`, `button`, `slider`,
   `text-input` (single line or `multiline`) and `checkbox`.
 - Built-in widgets, ready to import: `progress-bar`, `loading-spinner`,
-  `tooltip`, `number-spinner`, `selector`, `dropdown` and `tree-view`
-  (`import "neko://dropdown";`).
+  `tooltip`, `number-spinner`, `selector`, `dropdown`, `tree-view` and
+  `scroll-pane` (`import "neko://dropdown";`).
 - Widgets can use themselves, to draw nested data of any depth.
-- Scroll panes, scrolled by mouse wheel and, with `drag-scroll: true`, by
-  dragging.
+- Scroll panes with scrollbars, scrolled by mouse wheel, by the scrollbars
+  and, with `drag-scroll: true`, by dragging.
+- Pointer handling as in HTML: every element can be hovered and clicked,
+  elements drawn on top block what is below, and transparent containers let
+  the pointer through.
 - Events in both directions: `emit` sends events to the engine, and `on
   event` reacts to events from the engine or the UI.
+- `on` blocks for user interactions (`on click`, `on hover`, `on changed`,
+  ...) and for presses elsewhere (`on down-outside`), to close menus and
+  popups.
 - Keyframe animations started by triggers (`load`, `event`, `changed`,
   `push`, `class-added`, `class-removed`, `animation-end`), which can emit
   events from keyframes and with `then emit`.
@@ -160,7 +167,7 @@ cargo run --example widgets
 - [x] Slider
 - [x] Text Input
 - [x] Text Area (`multiline: true`)
-- [x] Scroll Pane (mouse wheel, opt-in `drag-scroll`)
+- [x] Scroll Pane (built-in, with scrollbars, opt-in drag scrolling)
 - [x] Progress Bar (built-in)
 - [x] Loading Spinner (built-in)
 - [x] Tooltips (built-in)

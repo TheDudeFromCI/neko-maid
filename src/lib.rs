@@ -41,6 +41,7 @@ impl Plugin for NekoMaidPlugin {
         bevy::asset::embedded_asset!(app, "widgets/selector.neko_ui");
         bevy::asset::embedded_asset!(app, "widgets/dropdown.neko_ui");
         bevy::asset::embedded_asset!(app, "widgets/tree-view.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/scroll-pane.neko_ui");
 
         app.init_asset::<asset::NekoMaidUI>()
             .init_asset_loader::<asset::NekoMaidAssetLoader>()
@@ -59,10 +60,12 @@ impl Plugin for NekoMaidPlugin {
                     render::input::slider_drag,
                     render::input::text_input,
                     render::scroll::wheel_scroll,
+                    render::scroll::scrollbar_drag,
                     render::scroll::drag_scroll,
                     render::input::save_scroll,
                     render::update_trees,
                     render::apply_props,
+                    render::scroll::scrollbars,
                 )
                     .chain()
                     .in_set(NekoMaidSystems),

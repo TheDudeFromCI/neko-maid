@@ -8,6 +8,7 @@ import "neko://number-spinner";
 import "neko://selector";
 import "neko://dropdown";
 import "neko://tree-view";
+import "neko://scroll-pane";
 
 var progress = 0;
 var notes = "";
@@ -59,16 +60,6 @@ style text-input {
 }
 style text-input +focused { border-color: #49f; }
 
-style div +scroll-pane {
-  width: 260px;
-  height: 180px;
-  flex-direction: column;
-  row-gap: 4px;
-  padding: 6px;
-  overflow-y: scroll;
-  border-radius: 4px;
-  background-color: #1b1b22;
-}
 
 layout div {
   width: 100%;
@@ -155,14 +146,20 @@ layout div {
     class panel;
     with p { class title; text: "Scroll panes"; }
     with p { text: "Mouse wheel:"; }
-    with div {
-      class scroll-pane;
+    with scroll-pane {
+      width: 260px;
+      height: 180px;
+      padding: 6px;
+      background-color: #1b1b22;
       with p for local line of $log { text: $line; }
     }
     with p { text: "Wheel or drag:"; }
-    with div {
-      class scroll-pane;
-      drag-scroll: true;
+    with scroll-pane {
+      drag: true;
+      width: 260px;
+      height: 180px;
+      padding: 6px;
+      background-color: #1b1b22;
       with tree-view { name: "inventory"; item: $inventory; open: true; }
       with tree-view { name: "inventory"; item: $inventory; }
     }

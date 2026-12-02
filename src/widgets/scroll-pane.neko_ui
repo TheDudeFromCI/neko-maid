@@ -1,0 +1,45 @@
+// A box whose content scrolls, with scrollbars.
+//
+//   import "neko://scroll-pane";
+//
+//   with scroll-pane {
+//     height: 300px;
+//     with p for local line of $log { text: $line; }
+//   }
+//
+//   // Both ways, and draggable like on a touch screen.
+//   with scroll-pane { horizontal: true; drag: true; width: 400px; height: 300px; }
+//
+// The content scrolls with the mouse wheel (hold Shift to scroll sideways),
+// by dragging the scrollbars, and, with `drag: true`, by dragging the content.
+// Give it an `id` to keep the scroll position when the UI is rebuilt.
+//
+// Style it with `div +neko-scroll-pane`, including its scrollbars with
+// `scrollbar-width`, `scrollbar-color` (the track) and `scrollbar-thumb-color`.
+
+style div +neko-scroll-pane {
+  flex-direction: column;
+  scrollbar-width: 8;
+  scrollbar-color: #ffffff14;
+  scrollbar-thumb-color: #ffffff66;
+
+  // The content keeps its size and overflows, instead of shrinking to fit.
+  with * { flex-shrink: 0; }
+}
+
+def scroll-pane {
+  // Whether the content scrolls up and down.
+  input vertical = true;
+  // Whether the content scrolls sideways.
+  input horizontal = false;
+  // Whether dragging the content scrolls it.
+  input drag = false;
+
+  layout div {
+    class neko-scroll-pane;
+    overflow-x: if $horizontal then "scroll" else "clip";
+    overflow-y: if $vertical then "scroll" else "clip";
+    drag-scroll: $drag;
+    output;
+  }
+}

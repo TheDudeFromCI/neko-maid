@@ -25,6 +25,7 @@ pub const BUILTIN_WIDGETS: &[&str] = &[
     "selector",
     "dropdown",
     "tree-view",
+    "scroll-pane",
 ];
 
 /// A compiled NekoMaid UI file.

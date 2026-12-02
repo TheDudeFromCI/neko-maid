@@ -1078,6 +1078,7 @@ layout div {
 | `neko://number-spinner`   | `number-spinner`  | `name`, `value`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
 | `neko://selector`         | `selector`        | `name`, `options`, `value`, `labels`. A row of options, one of which is selected. |
 | `neko://dropdown`         | `dropdown`        | `name`, `options`, `value`, `labels`, `placeholder`. A button that opens a list of options. |
+| `neko://scroll-pane`      | `scroll-pane`     | `vertical`, `horizontal`, `drag`. A box whose content scrolls, with scrollbars. Its content keeps its size instead of shrinking to fit. |
 | `neko://tree-view`        | `tree-view`       | `name`, `item`, `open`. Items are dicts with a `label`, an optional `value` and optional `children`; branches open and close when pressed. |
 
 The number spinner, selector, dropdown and tree view keep their value in a
@@ -1216,7 +1217,8 @@ stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 (sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
 `placeholder`, `placeholder-color`, `max-length`, `multiline` (text inputs).
 
-**Scrolling:** `drag-scroll` (see [Scrolling](#scrolling)).
+**Scrolling:** `drag-scroll`, `scrollbar-color`, `scrollbar-thumb-color`
+(see [Scrolling](#scrolling)).
 
 ### Metadata properties
 
@@ -1265,6 +1267,26 @@ press that turned into a drag is not a click.
 
 An element with an [`id`](#named-elements) keeps its scroll position when it
 is removed and created again, or when the UI is rebuilt.
+
+`scrollbar-width` (in pixels) reserves room for scrollbars along the edges
+that scroll, and draws them there. `scrollbar-color` colors the track, which
+is transparent by default, and `scrollbar-thumb-color` the part that shows
+where the view is. Dragging the thumb scrolls, and pressing the track moves
+the thumb there. A scrollbar hides while everything fits.
+
+```nekomaid
+style div +log {
+  height: 300px;
+  flex-direction: column;
+  overflow-y: scroll;
+  scrollbar-width: 8;
+  scrollbar-color: #ffffff14;
+  scrollbar-thumb-color: #ffffff66;
+}
+```
+
+The built-in [`scroll-pane`](#built-in-widgets) widget comes with all of this
+set up.
 
 ```nekomaid
 layout div {

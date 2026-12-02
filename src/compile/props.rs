@@ -140,6 +140,8 @@ known_props! {
     THUMB_RADIUS = "thumb-radius",
     // scrolling
     DRAG_SCROLL = "drag-scroll",
+    SCROLLBAR_COLOR = "scrollbar-color",
+    SCROLLBAR_THUMB_COLOR = "scrollbar-thumb-color",
 }
 
 /// Native widget kinds.

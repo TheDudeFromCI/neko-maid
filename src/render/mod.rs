@@ -163,6 +163,7 @@ pub(crate) fn update_trees(
     mut trees: Query<(Entity, &mut NekoUITree)>,
     mut commands: Commands,
     mut events: MessageWriter<NekoEvent>,
+    bars: Query<&scroll::NekoScrollbars>,
 ) {
     let dt = time.delta_secs();
     for (tree_entity, mut tree) in &mut trees {
@@ -200,6 +201,10 @@ pub(crate) fn update_trees(
                 },
             };
             rt.realized_children(parent, &mut list);
+            // Scrollbars come last, so that they are drawn on top.
+            if let Ok(b) = bars.get(parent_entity) {
+                list.extend(b.tracks.iter().flatten().map(|(track, _)| *track));
+            }
             commands.entity(parent_entity).replace_children(&list);
         }
 

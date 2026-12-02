@@ -583,3 +583,150 @@ layout button {
     move_to(&mut app, 50.0, 175.0);
     assert_eq!(click(&mut app), ["below"]);
 }
+
+/// The scroll position of the only element that scrolls vertically.
+fn scroll_y(app: &mut App) -> f32 {
+    app.world_mut()
+        .query::<(&Node, &ScrollPosition)>()
+        .iter(app.world())
+        .find(|(n, _)| n.overflow.y == OverflowAxis::Scroll)
+        .map(|(_, s)| s.y)
+        .unwrap()
+}
+
+/// The center and size of the nodes with the given background color.
+fn boxes_with(app: &mut App, color: Color) -> Vec<(Vec2, Vec2)> {
+    app.world_mut()
+        .query::<(
+            &BackgroundColor,
+            &ComputedNode,
+            &bevy::ui::UiGlobalTransform,
+        )>()
+        .iter(app.world())
+        .filter(|(b, ..)| b.0 == color)
+        .map(|(_, n, g)| (g.translation, n.size))
+        .collect()
+}
+
+#[test]
+fn scrollbars_show_and_move_the_scroll_position() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  flex-direction: column;
+  overflow-y: scroll;
+  scrollbar-width: 10;
+  scrollbar-color: #0000ff;
+  scrollbar-thumb-color: #00ff00;
+  with div { width: 100%; height: 800px; flex-shrink: 0; }
+}
+"#,
+    );
+    step(&mut app);
+    let blue = Color::srgb(0.0, 0.0, 1.0);
+    let green = Color::srgb(0.0, 1.0, 0.0);
+    // The track fills the right edge, and the thumb is a quarter of it, as a
+    // quarter of the content is visible.
+    assert_eq!(
+        boxes_with(&mut app, blue),
+        [(Vec2::new(195.0, 100.0), Vec2::new(10.0, 200.0))]
+    );
+    assert_eq!(
+        boxes_with(&mut app, green),
+        [(Vec2::new(195.0, 25.0), Vec2::new(10.0, 50.0))]
+    );
+
+    // Dragging the thumb down by 30px scrolls by 30 / 150 of the 600px.
+    move_to(&mut app, 195.0, 25.0);
+    mouse(&mut app, ButtonState::Pressed);
+    move_to(&mut app, 195.0, 55.0);
+    assert!((scroll_y(&mut app) - 120.0).abs() < 0.01);
+    mouse(&mut app, ButtonState::Released);
+    step(&mut app);
+    assert_eq!(boxes_with(&mut app, green)[0].0, Vec2::new(195.0, 55.0));
+
+    // Pressing the track moves the thumb's center there.
+    move_to(&mut app, 195.0, 125.0);
+    click(&mut app);
+    assert!((scroll_y(&mut app) - 400.0).abs() < 0.01);
+    step(&mut app);
+    assert_eq!(boxes_with(&mut app, green)[0].0, Vec2::new(195.0, 125.0));
+}
+
+#[test]
+fn horizontal_scrollbars() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 100px;
+  overflow-x: scroll;
+  scrollbar-width: 10;
+  scrollbar-thumb-color: #00ff00;
+  with div { width: 400px; height: 50px; flex-shrink: 0; }
+}
+"#,
+    );
+    step(&mut app);
+    let green = Color::srgb(0.0, 1.0, 0.0);
+    // Half of the content is visible.
+    assert_eq!(
+        boxes_with(&mut app, green),
+        [(Vec2::new(50.0, 95.0), Vec2::new(100.0, 10.0))]
+    );
+    move_to(&mut app, 50.0, 95.0);
+    mouse(&mut app, ButtonState::Pressed);
+    move_to(&mut app, 100.0, 95.0);
+    mouse(&mut app, ButtonState::Released);
+    step(&mut app);
+    assert_eq!(
+        boxes_with(&mut app, green),
+        [(Vec2::new(100.0, 95.0), Vec2::new(100.0, 10.0))]
+    );
+}
+
+#[test]
+fn builtin_scroll_pane_scrolls_with_scrollbars() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    let mut app = widgets_app();
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    let log: Vec<Value> = (1..=30)
+        .map(|i| Value::from(format!("Log line {i}")))
+        .collect();
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("log", log);
+    step(&mut app);
+    step(&mut app);
+    // The log is longer than its pane, so its scrollbar shows.
+    let thumb = Srgba::hex("ffffff66").unwrap().into();
+    let thumbs = boxes_with(&mut app, thumb);
+    assert!(!thumbs.is_empty());
+    let before = thumbs[0].0;
+
+    point_at_text(&mut app, "Log line 2");
+    let window = window(&mut app);
+    app.world_mut().write_message(MouseWheel {
+        unit: MouseScrollUnit::Line,
+        x: 0.0,
+        y: -3.0,
+        window,
+    });
+    step(&mut app);
+    let after = boxes_with(&mut app, thumb)[0].0;
+    assert_eq!(after.x, before.x);
+    assert!(after.y > before.y, "{before} -> {after}");
+}
