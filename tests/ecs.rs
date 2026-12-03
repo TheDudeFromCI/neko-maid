@@ -147,12 +147,18 @@ layout div {
         app.world().get::<BackgroundColor>(div).unwrap().0,
         Color::from(bevy::color::palettes::css::RED)
     );
-    assert_eq!(app.world().get::<TextFont>(p).unwrap().font_size, 12.0);
+    assert_eq!(
+        app.world().get::<TextFont>(p).unwrap().font_size,
+        FontSize::Px(12.0)
+    );
 
     set_var(&mut app, tree, "name", "Neko");
     set_var(&mut app, tree, "scale", 2);
     assert_eq!(texts(&mut app, tree), vec!["Hello, Neko!"]);
-    assert_eq!(app.world().get::<TextFont>(p).unwrap().font_size, 24.0);
+    assert_eq!(
+        app.world().get::<TextFont>(p).unwrap().font_size,
+        FontSize::Px(24.0)
+    );
 }
 
 #[test]
@@ -904,6 +910,7 @@ fn mouse_wheel_scrolls_panes() {
             x: 0.0,
             y,
             window: Entity::PLACEHOLDER,
+            phase: bevy::input::touch::TouchPhase::Moved,
         });
         app.update();
     };

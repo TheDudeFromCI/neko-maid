@@ -118,7 +118,7 @@ impl NekoMaidUI {
 }
 
 /// The asset loader for `.neko_ui` files.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, TypePath)]
 pub struct NekoMaidAssetLoader;
 
 impl AssetLoader for NekoMaidAssetLoader {
@@ -133,7 +133,7 @@ impl AssetLoader for NekoMaidAssetLoader {
         load_context: &mut LoadContext<'_>,
     ) -> Result<Self::Asset, Self::Error> {
         let now = Instant::now();
-        let path = load_context.path().display().to_string();
+        let path = load_context.path().path().display().to_string();
 
         let mut bytes = Vec::new();
         reader.read_to_end(&mut bytes).await?;
@@ -163,17 +163,15 @@ impl AssetLoader for NekoMaidAssetLoader {
             if let Some(name) = file.strip_prefix(BUILTIN_PREFIX) {
                 file = format!("embedded://neko_maid/widgets/{name}");
             }
-            let asset_path = load_context
-                .asset_path()
-                .resolve_embed(&file)
-                .map_err(|e| NekoMaidAssetLoaderError::Syntax {
+            let asset_path = load_context.path().resolve_embed_str(&file).map_err(|e| {
+                NekoMaidAssetLoaderError::Syntax {
                     path: path.clone(),
                     error: NekoError::new(span, format!("invalid import path `{import}`: {e}")),
-                })?;
+                }
+            })?;
             let loaded = load_context
-                .loader()
-                .immediate()
-                .load::<NekoMaidUI>(asset_path)
+                .load_builder()
+                .load_value::<NekoMaidUI>(asset_path)
                 .await?;
             let items = loaded
                 .get()

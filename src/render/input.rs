@@ -4,7 +4,7 @@ use bevy::input::ButtonState;
 use bevy::input::keyboard::{Key, KeyboardInput};
 use bevy::platform::collections::HashSet;
 use bevy::prelude::*;
-use bevy::ui::RelativeCursorPosition;
+use bevy::ui::{ComputedStackIndex, RelativeCursorPosition};
 
 use super::apply::NekoInteractive;
 use super::scroll::ScrollDragState;
@@ -230,7 +230,11 @@ type PointerTargets<'w, 's> = Query<
 /// Only elements that draw something (a background, an image or text),
 /// react to the pointer, or scroll can be hit. Transparent containers, such
 /// as a full screen layout, let the pointer through to what is below them.
-fn under_pointer(targets: &PointerTargets, parents: &Query<&ChildOf>) -> HashSet<Entity> {
+fn under_pointer(
+    targets: &PointerTargets,
+    stack: &Query<&ComputedStackIndex>,
+    parents: &Query<&ChildOf>,
+) -> HashSet<Entity> {
     let top = targets
         .iter()
         .filter(
@@ -245,7 +249,7 @@ fn under_pointer(targets: &PointerTargets, parents: &Query<&ChildOf>) -> HashSet
                         || node.overflow.y == OverflowAxis::Scroll)
             },
         )
-        .max_by_key(|(_, _, node, ..)| node.stack_index)
+        .max_by_key(|(entity, ..)| stack.get(*entity).map_or(0, |s| s.0))
         .map(|(e, ..)| e);
     let mut out = HashSet::new();
     let mut e = top;
@@ -267,6 +271,7 @@ pub(crate) fn pointer(
     mut tracked: Query<(Entity, &NekoElement, &mut NekoPointer)>,
     mut interactive: Query<&mut NekoInteractive>,
     targets: PointerTargets,
+    stack: Query<&ComputedStackIndex>,
     parents: Query<&ChildOf>,
     elements: Query<&NekoElement>,
     mut trees: Query<&mut NekoUITree>,
@@ -278,7 +283,7 @@ pub(crate) fn pointer(
     let released = mouse
         .as_ref()
         .is_some_and(|m| m.just_released(MouseButton::Left));
-    under_res.0 = under_pointer(&targets, &parents);
+    under_res.0 = under_pointer(&targets, &stack, &parents);
     let under = &under_res.0;
 
     let mut focus_target = None;
