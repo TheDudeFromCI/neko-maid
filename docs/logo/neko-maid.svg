@@ -43,7 +43,7 @@
   <path d="M116 154 Q122 162 128 154 Q134 162 140 154" fill="none" stroke="#2E2A3A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
 
   <!-- collar bow -->
-  <g transform="translate(128 140) scale(0.64) translate(-128 -146)">
+  <g transform="translate(128 188.64) scale(0.768) translate(-128 -222)">
     <path d="M128 222 L100 208 Q94 222 100 236 Z" fill="#FF7FA6"/>
     <path d="M128 222 L156 208 Q162 222 156 236 Z" fill="#FF7FA6"/>
     <circle cx="128" cy="222" r="8" fill="#E0577F"/>
