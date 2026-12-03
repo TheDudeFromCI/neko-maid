@@ -1,9 +1,6 @@
 <p align="center">
-  <img src="docs/logo/option-1-maid-cat.svg" alt="NekoMaid logo option 1" width="160">
-  <img src="docs/logo/option-2-code-cat.svg" alt="NekoMaid logo option 2" width="160">
-  <img src="docs/logo/option-3-window-cat.svg" alt="NekoMaid logo option 3" width="160">
+  <img src="docs/logo/neko-maid.svg" alt="NekoMaid logo" width="200">
 </p>
-<p align="center"><sub>Logo candidates: 1 · Maid Cat &nbsp;|&nbsp; 2 · Code Cat &nbsp;|&nbsp; 3 · Window Cat</sub></p>
 
 <h1 align="center">NekoMaid</h1>
 
