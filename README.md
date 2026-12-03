@@ -185,13 +185,20 @@ cargo run --example widgets
 
 ## Installation
 
-*(coming soon)*
-
-This crate can be installed using:
+Add NekoMaid to your project with:
 
 ```bash
 cargo add neko-maid
 ```
+
+Or add it to your `Cargo.toml` directly:
+
+```toml
+[dependencies]
+neko-maid = "0.1"
+```
+
+The `hot-reload` and `picking` features are enabled by default. To leave them out, use `default-features = false`.
 
 ### Version Support
 
