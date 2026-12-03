@@ -48,7 +48,7 @@ fn setup(
     commands.spawn((
         DirectionalLight {
             illuminance: 8000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::from_xyz(4.0, 8.0, 3.0).looking_at(Vec3::ZERO, Vec3::Y),
@@ -158,14 +158,14 @@ fn set_emissive(
     materials: &mut Assets<StandardMaterial>,
 ) {
     if let Ok(handle) = shapes.get(entity)
-        && let Some(material) = materials.get_mut(handle)
+        && let Some(mut material) = materials.get_mut(handle)
     {
         material.emissive = emissive;
     }
 }
 
 fn on_hover(
-    over: On<Pointer<Over>>,
+    over: On<PointerOver>,
     stats: Query<&Stats>,
     mut trees: Query<&mut NekoUITree>,
     shapes: Query<&MeshMaterial3d<StandardMaterial>>,
@@ -182,7 +182,7 @@ fn on_hover(
 }
 
 fn on_leave(
-    out: On<Pointer<Out>>,
+    out: On<PointerOut>,
     stats: Query<&Stats>,
     mut trees: Query<&mut NekoUITree>,
     shapes: Query<&MeshMaterial3d<StandardMaterial>>,
@@ -198,7 +198,7 @@ fn on_leave(
 }
 
 fn on_click(
-    click: On<Pointer<Click>>,
+    click: On<PointerClick>,
     mut stats: Query<&mut Stats>,
     mut trees: Query<&mut NekoUITree>,
 ) {

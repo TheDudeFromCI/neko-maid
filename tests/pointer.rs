@@ -37,6 +37,7 @@ fn app_sized(width: u32, height: u32) -> App {
     // Normally added by the render plugins.
     app.init_asset::<Image>();
     app.init_asset::<Mesh>();
+    app.init_asset::<bevy::mesh::skinning::SkinnedMeshInverseBindposes>();
     app.init_asset::<TextureAtlasLayout>();
     app.init_asset::<bevy::shader::Shader>();
     app.world_mut().spawn(Camera2d);
@@ -528,6 +529,7 @@ layout div if $shown {
         x: 0.0,
         y: -150.0,
         window,
+        phase: bevy::input::touch::TouchPhase::Moved,
     });
     step(&mut app);
     let scroll = |app: &mut App| {
@@ -612,7 +614,7 @@ fn boxes_with(app: &mut App, color: Color) -> Vec<(Vec2, Vec2)> {
         .filter(|(b, ..)| b.0 == color)
         // Only what is drawn: nodes clipped away by their ancestors are not.
         .filter(|(_, n, g, clip)| {
-            n.size != Vec2::ZERO && clip.is_none_or(|c| c.clip.contains(g.translation))
+            n.size != Vec2::ZERO && clip.is_none_or(|c| c.contains_point(g.translation))
         })
         .map(|(_, n, g, _)| (g.translation, n.size))
         .collect()
@@ -738,6 +740,7 @@ fn builtin_scroll_pane_scrolls_with_scrollbars() {
         x: 0.0,
         y: 3.0,
         window,
+        phase: bevy::input::touch::TouchPhase::Moved,
     });
     step(&mut app);
     let after = boxes_with(&mut app, thumb)[0].0;
@@ -818,6 +821,7 @@ layout div {
         x: 0.0,
         y: 60.0,
         window,
+        phase: bevy::input::touch::TouchPhase::Moved,
     });
     step(&mut app);
     assert_eq!(scroll_y(&mut app), 40.0);
@@ -844,6 +848,7 @@ layout div {
         x: 0.0,
         y: -40.0,
         window,
+        phase: bevy::input::touch::TouchPhase::Moved,
     });
     step(&mut app);
     assert_eq!(scroll_y(&mut app), 40.0);
@@ -902,7 +907,16 @@ layout div {
         )>()
         .iter(app.world())
         .find(|(t, ..)| t.0.ends_with("z|"))
-        .map(|(t, n, g, c)| (t.0.clone(), n.size, g.translation, c.clip))
+        .map(|(t, n, g, c)| {
+            // The innermost clip, back in world space.
+            let r = c.rects().and_then(|r| r.last()).expect("a clip rect");
+            let to_world = r.world_to_clip_local.inverse();
+            let clip = Rect::from_corners(
+                to_world.transform_point2(r.rect.min),
+                to_world.transform_point2(r.rect.max),
+            );
+            (t.0.clone(), n.size, g.translation, clip)
+        })
         .expect("the text area's text, clipped");
     assert_eq!(text.lines().count(), 13);
     // The text is clipped to the text area, and scrolled so that its last
@@ -998,6 +1012,7 @@ layout div {
             x: 0.0,
             y,
             window,
+            phase: bevy::input::touch::TouchPhase::Moved,
         });
         step(app);
     };

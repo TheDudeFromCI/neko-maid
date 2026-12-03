@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use bevy::asset::AssetLoadFailedEvent;
 use bevy::prelude::*;
+use bevy::text::LineHeight;
 
 pub(crate) mod apply;
 pub(crate) mod input;
@@ -229,6 +230,7 @@ pub(crate) fn apply_props(
         (
             &mut Text,
             &mut TextFont,
+            &mut LineHeight,
             &mut TextColor,
             &mut TextLayout,
             &mut Node,
@@ -236,7 +238,7 @@ pub(crate) fn apply_props(
         (With<InputText>, Without<NekoElement>, Without<SliderThumb>),
     >,
     mut thumbs: Query<
-        (&mut Node, &mut BackgroundColor, &mut BorderRadius),
+        (&mut Node, &mut BackgroundColor),
         (With<SliderThumb>, Without<NekoElement>, Without<InputText>),
     >,
     mut commands: Commands,
@@ -279,12 +281,10 @@ pub(crate) fn apply_props(
                 &props,
                 &mut c,
                 &asset_server,
-                input_text
-                    .as_mut()
-                    .map(|(t, f, c, l, n)| (&mut **t, &mut **f, &mut **c, &mut **l, &mut **n)),
-                thumb
-                    .as_mut()
-                    .map(|(n, b, r)| (&mut **n, &mut **b, &mut **r)),
+                input_text.as_mut().map(|(t, f, h, c, l, n)| {
+                    (&mut **t, &mut **f, &mut **h, &mut **c, &mut **l, &mut **n)
+                }),
+                thumb.as_mut().map(|(n, b)| (&mut **n, &mut **b)),
             );
         }
     }

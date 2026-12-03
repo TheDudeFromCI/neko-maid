@@ -3,7 +3,7 @@
 
 use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
 use bevy::prelude::*;
-use bevy::ui::RelativeCursorPosition;
+use bevy::ui::{ComputedStackIndex, RelativeCursorPosition};
 
 use super::input::UnderPointer;
 
@@ -53,6 +53,7 @@ pub(crate) fn wheel_scroll(
     mut wheel: MessageReader<MouseWheel>,
     keys: Option<Res<ButtonInput<KeyCode>>>,
     under: Res<UnderPointer>,
+    stack: Query<&ComputedStackIndex>,
     mut nodes: ScrollQuery,
 ) {
     let mut delta = Vec2::ZERO;
@@ -75,7 +76,7 @@ pub(crate) fn wheel_scroll(
     let mut hovered: Vec<_> = nodes
         .iter()
         .filter(|(e, _, node, _, _, _)| under.0.contains(e) && scroll_axes(node).any())
-        .map(|(entity, _, _, computed, _, _)| (computed.stack_index, entity))
+        .map(|(entity, ..)| (stack.get(entity).map_or(0, |s| s.0), entity))
         .collect();
     // Innermost first.
     hovered.sort_unstable_by_key(|h| std::cmp::Reverse(h.0));
@@ -140,6 +141,7 @@ pub(crate) fn drag_scroll(
     under: Res<UnderPointer>,
     trees: Query<&NekoUITree>,
     widgets: Query<&NekoInteractive>,
+    stack: Query<&ComputedStackIndex>,
     mut nodes: ScrollQuery,
 ) {
     let Some(mouse) = mouse else {
@@ -171,7 +173,7 @@ pub(crate) fn drag_scroll(
             .filter(|(e, el, node, _, _, _)| {
                 under.0.contains(e) && scroll_axes(node).any() && enabled(el)
             })
-            .max_by_key(|(_, _, _, computed, _, _)| computed.stack_index)
+            .max_by_key(|(entity, ..)| stack.get(*entity).map_or(0, |s| s.0))
             .and_then(|(entity, _, _, _, cursor, scroll)| {
                 Some(ScrollDrag {
                     entity,
@@ -251,7 +253,7 @@ fn bar_geometry(
 ) -> BarGeometry {
     let s = computed.inverse_scale_factor;
     let border = computed.border;
-    let borders = Vec2::new(border.left + border.right, border.top + border.bottom) * s;
+    let borders = (border.min_inset + border.max_inset) * s;
     // The padding box, which is what shows the content.
     let view = computed.size * s - borders;
     let other = if bars[1 - axis] { width } else { 0.0 };
@@ -287,7 +289,7 @@ pub(crate) fn scrollbars(
         Option<&NekoScrollbars>,
     )>,
     mut parts: Query<
-        (&mut Node, &mut BackgroundColor, &mut BorderRadius),
+        (&mut Node, &mut BackgroundColor),
         (With<ScrollbarPart>, Without<NekoElement>),
     >,
     trees: Query<&NekoUITree>,
@@ -368,7 +370,7 @@ pub(crate) fn scrollbars(
         let s = computed.inverse_scale_factor;
         let size = computed.size * s;
         let border = computed.border;
-        let inner = size - Vec2::new(border.left + border.right, border.top + border.bottom) * s;
+        let inner = size - (border.min_inset + border.max_inset) * s;
 
         for axis in 0..2 {
             let Some((track, thumb)) = bars.tracks[axis] else {
@@ -376,7 +378,7 @@ pub(crate) fn scrollbars(
             };
             let g = bar_geometry(computed, scroll.0, axis, width, want);
             let radius = BorderRadius::all(Val::Px(width / 2.0));
-            if let Ok((mut n, mut bg, mut r)) = parts.get_mut(track) {
+            if let Ok((mut n, mut bg)) = parts.get_mut(track) {
                 // Children move with the scroll position, so the track is
                 // moved back by it.
                 let (left, top, w, h) = if axis == 1 {
@@ -396,12 +398,12 @@ pub(crate) fn scrollbars(
                     top: Val::Px(top),
                     width: Val::Px(w),
                     height: Val::Px(h),
+                    border_radius: radius,
                     ..default()
                 });
                 bg.set_if_neq(BackgroundColor(track_color));
-                r.set_if_neq(radius);
             }
-            if let Ok((mut n, mut bg, mut r)) = parts.get_mut(thumb) {
+            if let Ok((mut n, mut bg)) = parts.get_mut(thumb) {
                 let (left, top, w, h) = if axis == 1 {
                     (0.0, g.offset, width, g.thumb)
                 } else {
@@ -413,10 +415,10 @@ pub(crate) fn scrollbars(
                     top: Val::Px(top),
                     width: Val::Px(w),
                     height: Val::Px(h),
+                    border_radius: radius,
                     ..default()
                 });
                 bg.set_if_neq(BackgroundColor(thumb_color));
-                r.set_if_neq(radius);
             }
         }
     }

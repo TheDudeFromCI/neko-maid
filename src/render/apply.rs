@@ -82,10 +82,10 @@ pub(crate) fn spawn_native(
                             left: Val::Px(-8.0),
                             ..default()
                         },
+                        border_radius: BorderRadius::all(Val::Px(8.0)),
                         ..default()
                     },
                     BackgroundColor(Color::WHITE),
-                    BorderRadius::all(Val::Px(8.0)),
                     ChildOf(id),
                 ))
                 .id(),
@@ -97,7 +97,7 @@ pub(crate) fn spawn_native(
                     Text::default(),
                     TextFont::default(),
                     TextColor::default(),
-                    TextLayout::new_with_no_wrap(),
+                    TextLayout::no_wrap(),
                     ChildOf(id),
                 ))
                 .id(),
@@ -117,8 +117,6 @@ pub(crate) struct ElemComponents {
     background: &'static mut BackgroundColor,
     /// Border color.
     border_color: &'static mut BorderColor,
-    /// Border radius.
-    border_radius: &'static mut BorderRadius,
     /// Transform.
     transform: &'static mut UiTransform,
     /// Z-index.
@@ -133,6 +131,8 @@ pub(crate) struct ElemComponents {
     span: Option<&'static mut TextSpan>,
     /// Font.
     font: Option<&'static mut TextFont>,
+    /// Line height.
+    line_height: Option<&'static mut LineHeight>,
     /// Text color.
     text_color: Option<&'static mut TextColor>,
     /// Text layout.
@@ -314,6 +314,7 @@ fn fade(c: Color, opacity: f32) -> Color {
 pub(crate) type InputTextParts<'a> = (
     &'a mut Text,
     &'a mut TextFont,
+    &'a mut LineHeight,
     &'a mut TextColor,
     &'a mut TextLayout,
     &'a mut Node,
@@ -328,12 +329,17 @@ pub(crate) fn apply(
     c: &mut ElemComponentsItem,
     asset_server: &AssetServer,
     input_text: Option<InputTextParts>,
-    thumb: Option<(&mut Node, &mut BackgroundColor, &mut BorderRadius)>,
+    thumb: Option<(&mut Node, &mut BackgroundColor)>,
 ) {
     let props = Props { rt, elem };
     let native = rt.elems[elem].native;
     let mut done: smallvec::SmallVec<[Group; 8]> = smallvec::SmallVec::new();
     let (mut input_text, mut thumb) = (input_text, thumb);
+    // Changes are made to a copy of the node, which is written back only if
+    // it differs, so that Bevy redoes the layout only when it has to, and not
+    // when, say, only a color changed.
+    let mut new_node = c.node.clone();
+    let node = &mut new_node;
 
     for &prop in dirty {
         let g = group(prop);
@@ -341,7 +347,6 @@ pub(crate) fn apply(
             continue;
         }
         done.push(g);
-        let node = &mut *c.node;
 
         match g {
             Group::Overflow => apply_overflow(&props, native, node),
@@ -383,8 +388,8 @@ pub(crate) fn apply(
             }
             Group::BorderRadius => {
                 let all = props.val(p::BORDER_RADIUS).unwrap_or(Val::Px(0.0));
-                let get = |q| props.val(q).unwrap_or(all);
-                *c.border_radius = BorderRadius {
+                let get = |q| props.val(q).unwrap_or(all).into();
+                node.border_radius = BorderRadius {
                     top_left: get(p::BORDER_RADIUS_TOP_LEFT),
                     top_right: get(p::BORDER_RADIUS_TOP_RIGHT),
                     bottom_left: get(p::BORDER_RADIUS_BOTTOM_LEFT),
@@ -404,7 +409,7 @@ pub(crate) fn apply(
                 if let Some(img) = &mut c.image {
                     img.color = fade(props.color(p::TINT).unwrap_or(Color::WHITE), opacity);
                 }
-                if let Some((_, _, tc, _, _)) = &mut input_text {
+                if let Some((_, _, _, tc, _, _)) = &mut input_text {
                     tc.0 = text_color;
                 }
                 // The opacity also applies to the border.
@@ -425,7 +430,7 @@ pub(crate) fn apply(
                         elem,
                         input_text
                             .as_mut()
-                            .map(|(t, _, c, _, _)| (&mut **t, &mut **c)),
+                            .map(|(t, _, _, c, _, _)| (&mut **t, &mut **c)),
                     );
                 }
             }
@@ -450,7 +455,7 @@ pub(crate) fn apply(
             }
             Group::Value => match native {
                 NativeKind::Slider => {
-                    if let Some((node, _, _)) = &mut thumb {
+                    if let Some((node, _)) = &mut thumb {
                         let (t, size) = slider_pos(&props, rt, elem);
                         node.left = Val::Percent(t * 100.0);
                         node.margin.left = Val::Px(-size / 2.0);
@@ -463,13 +468,13 @@ pub(crate) fn apply(
                         elem,
                         input_text
                             .as_mut()
-                            .map(|(t, _, c, _, _)| (&mut **t, &mut **c)),
+                            .map(|(t, _, _, c, _, _)| (&mut **t, &mut **c)),
                     );
                 }
                 _ => {}
             },
             Group::Thumb => {
-                if let Some((node, bg, radius)) = &mut thumb {
+                if let Some((node, bg)) = &mut thumb {
                     let (t, size) = slider_pos(&props, rt, elem);
                     node.width = Val::Px(size);
                     node.height = Val::Px(size);
@@ -478,7 +483,7 @@ pub(crate) fn apply(
                     node.left = Val::Percent(t * 100.0);
                     node.margin.left = Val::Px(-size / 2.0);
                     bg.0 = props.color(p::THUMB_COLOR).unwrap_or(Color::WHITE);
-                    **radius = BorderRadius::all(
+                    node.border_radius = BorderRadius::all(
                         props.val(p::THUMB_RADIUS).unwrap_or(Val::Px(size / 2.0)),
                     );
                 }
@@ -500,7 +505,7 @@ pub(crate) fn apply(
                 if let Some(l) = &mut c.text_layout {
                     l.linebreak = line_break();
                 }
-                if let Some((_, _, _, layout, text_node)) = &mut input_text {
+                if let Some((_, _, _, _, layout, text_node)) = &mut input_text {
                     if props.bool(p::MULTILINE).unwrap_or(false) {
                         layout.linebreak = line_break();
                         text_node.max_width = Val::Percent(100.0);
@@ -521,14 +526,18 @@ pub(crate) fn apply(
                 apply_single(
                     &props,
                     prop,
+                    node,
                     c,
                     asset_server,
-                    input_text.as_mut().map(|(_, f, _, _, _)| &mut **f),
+                    input_text
+                        .as_mut()
+                        .map(|(_, f, lh, _, _, _)| (&mut **f, &mut **lh)),
                     native,
                 );
             }
         }
     }
+    c.node.set_if_neq(new_node);
 }
 
 /// Applies `overflow`, the padding, and the room for scrollbars, which is
@@ -652,10 +661,14 @@ fn image_mode(props: &Props) -> NodeImageMode {
             let all = props.f32(p::SLICE_SIZE).unwrap_or(0.0);
             NodeImageMode::Sliced(TextureSlicer {
                 border: BorderRect {
-                    top: props.f32(p::SLICE_SIZE_TOP).unwrap_or(all),
-                    left: props.f32(p::SLICE_SIZE_LEFT).unwrap_or(all),
-                    right: props.f32(p::SLICE_SIZE_RIGHT).unwrap_or(all),
-                    bottom: props.f32(p::SLICE_SIZE_BOTTOM).unwrap_or(all),
+                    min_inset: Vec2::new(
+                        props.f32(p::SLICE_SIZE_LEFT).unwrap_or(all),
+                        props.f32(p::SLICE_SIZE_TOP).unwrap_or(all),
+                    ),
+                    max_inset: Vec2::new(
+                        props.f32(p::SLICE_SIZE_RIGHT).unwrap_or(all),
+                        props.f32(p::SLICE_SIZE_BOTTOM).unwrap_or(all),
+                    ),
                 },
                 center_scale_mode: scale_mode(p::CENTER_SCALE_MODE, p::CENTER_SCALE_STRETCH),
                 sides_scale_mode: scale_mode(p::SIDES_SCALE_MODE, p::SIDES_SCALE_STRETCH),
@@ -680,12 +693,12 @@ fn image_mode(props: &Props) -> NodeImageMode {
 fn apply_single(
     props: &Props,
     prop: PropId,
+    node: &mut Node,
     c: &mut ElemComponentsItem,
     asset_server: &AssetServer,
-    input_font: Option<&mut TextFont>,
+    input_font: Option<(&mut TextFont, &mut LineHeight)>,
     native: NativeKind,
 ) {
-    let node = &mut *c.node;
     let val = |q| props.val(q).unwrap_or(Val::Auto);
     match prop {
         p::DISPLAY => {
@@ -725,9 +738,9 @@ fn apply_single(
                 props.str(prop),
                 "overflow-clip-margin-box",
                 &[
-                    ("content-box", OverflowClipBox::ContentBox),
-                    ("padding-box", OverflowClipBox::PaddingBox),
-                    ("border-box", OverflowClipBox::BorderBox),
+                    ("content-box", VisualBox::ContentBox),
+                    ("padding-box", VisualBox::PaddingBox),
+                    ("border-box", VisualBox::BorderBox),
                 ],
             )
         }
@@ -921,24 +934,25 @@ fn apply_single(
             }
         }
         p::FONT | p::FONT_SIZE | p::LINE_HEIGHT | p::FONT_SMOOTHING => {
-            let font = match (&mut c.font, native) {
-                (Some(f), _) => Some(&mut **f),
-                (None, NativeKind::TextInput) => input_font,
+            let font = match (&mut c.font, &mut c.line_height, native) {
+                (Some(f), Some(lh), _) => Some((&mut **f, &mut **lh)),
+                (None, _, NativeKind::TextInput) => input_font,
                 _ => None,
             };
-            let Some(font) = font else {
+            let Some((font, line_height)) = font else {
                 return;
             };
             match prop {
                 p::FONT => {
                     font.font = match props.str(prop) {
                         None | Some("auto") | Some("") => Handle::default(),
-                        Some(path) => asset_server.load(path.to_string()),
+                        Some(path) => asset_server.load::<Font>(path.to_string()),
                     }
+                    .into()
                 }
-                p::FONT_SIZE => font.font_size = props.f32(prop).unwrap_or(20.0),
+                p::FONT_SIZE => font.font_size = FontSize::Px(props.f32(prop).unwrap_or(20.0)),
                 p::LINE_HEIGHT => {
-                    font.line_height = match props.get(prop) {
+                    *line_height = match props.get(prop) {
                         Some(Value::Percent(n)) => LineHeight::RelativeToFont(*n as f32 / 100.0),
                         Some(v) => v.as_f32().map(LineHeight::Px).unwrap_or_default(),
                         None => LineHeight::default(),

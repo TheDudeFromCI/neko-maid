@@ -197,4 +197,5 @@ cargo add neko-maid
 
 | Bevy Version | NekoMaid Version |
 | -----------: | ---------------: |
+|         0.20 |     (unreleased) |
 |         0.17 |            0.1.0 |
