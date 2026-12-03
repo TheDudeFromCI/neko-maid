@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>NekoMaid</title>
+  <!-- rounded square background -->
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="#2E2A3A"/>
+
+  <!-- angle brackets -->
+  <path d="M58 92 L28 132 L58 172" fill="none" stroke="#FF8FB1" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M198 92 L228 132 L198 172" fill="none" stroke="#FF8FB1" stroke-width="14" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- ears -->
+  <path d="M78 110 L76 58 Q78 52 84 55 L118 80 Z" fill="#FFF6EC"/>
+  <path d="M178 110 L180 58 Q178 52 172 55 L138 80 Z" fill="#FFF6EC"/>
+  <path d="M86 96 L85 66 L108 82 Z" fill="#FFB7CC"/>
+  <path d="M170 96 L171 66 L148 82 Z" fill="#FFB7CC"/>
+
+  <!-- head -->
+  <ellipse cx="128" cy="140" rx="58" ry="52" fill="#FFF6EC"/>
+
+  <!-- maid headdress (frilly band) -->
+  <g transform="translate(128 140) scale(0.64) translate(-128 -146)">
+    <path d="M60 86 Q128 46 196 86 L188 104 Q128 70 68 104 Z" fill="#FFFFFF" stroke="#E7C6D3" stroke-width="2"/>
+    <g fill="#FFFFFF" stroke="#E7C6D3" stroke-width="2">
+      <circle cx="72" cy="82" r="9"/>
+      <circle cx="90" cy="70" r="9"/>
+      <circle cx="109" cy="63" r="9"/>
+      <circle cx="128" cy="61" r="9"/>
+      <circle cx="147" cy="63" r="9"/>
+      <circle cx="166" cy="70" r="9"/>
+      <circle cx="184" cy="82" r="9"/>
+    </g>
+    <path d="M68 98 Q128 66 188 98" fill="none" stroke="#FF7FA6" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <!-- closed happy eyes ^ ^ -->
+  <path d="M96 138 Q106 126 116 138" fill="none" stroke="#2E2A3A" stroke-width="5" stroke-linecap="round"/>
+  <path d="M140 138 Q150 126 160 138" fill="none" stroke="#2E2A3A" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- blush -->
+  <ellipse cx="98" cy="156" rx="9" ry="5" fill="#FF8FB1" opacity="0.8"/>
+  <ellipse cx="158" cy="156" rx="9" ry="5" fill="#FF8FB1" opacity="0.8"/>
+
+  <!-- mouth (ω) -->
+  <path d="M116 154 Q122 162 128 154 Q134 162 140 154" fill="none" stroke="#2E2A3A" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- collar bow -->
+  <g transform="translate(128 188.64) scale(0.768) translate(-128 -222)">
+    <path d="M128 222 L100 208 Q94 222 100 236 Z" fill="#FF7FA6"/>
+    <path d="M128 222 L156 208 Q162 222 156 236 Z" fill="#FF7FA6"/>
+    <circle cx="128" cy="222" r="8" fill="#E0577F"/>
+  </g>
+</svg>

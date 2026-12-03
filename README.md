@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo/neko-maid.svg" alt="NekoMaid logo" width="200">
+</p>
+
 <h1 align="center">NekoMaid</h1>
 
 <div align="center">
