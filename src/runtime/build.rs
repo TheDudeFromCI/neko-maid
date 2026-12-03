@@ -21,8 +21,6 @@ struct Fwd {
     classes: Vec<(u16, Option<BSrc>)>,
     /// Forwarded triggers.
     triggers: Vec<BoundTrigger>,
-    /// Forwarded emits.
-    emits: Vec<BoundEmit>,
     /// Widget names of the chain.
     names: SmallVec<[u16; 2]>,
     /// Widget levels of the chain.
@@ -148,6 +146,16 @@ impl Runtime {
     fn inst_cond(&mut self, node: u32, ctx: Ctx, out: &mut Vec<FragItem>) {
         let program = self.program.clone();
         let tpl = &program.nodes[node as usize];
+        if let ElemKind::Widget(w) = tpl.elem.kind
+            && ctx.inst.map_or(0, |i| self.insts[i].depth) >= MAX_WIDGET_DEPTH
+        {
+            let name = &program.widgets[w as usize].name;
+            self.report(format!(
+                "widgets are nested more than {MAX_WIDGET_DEPTH} levels deep; `{name}` was \
+                 not created. A widget that uses itself needs an `if` or `for` that stops it"
+            ));
+            return;
+        }
         match &tpl.condition {
             None => {
                 let e = self.inst_elem(TplRef::Node(node), ctx, Fwd::default());
@@ -325,7 +333,7 @@ impl Runtime {
             None => ctx.frame,
         };
 
-        // Bind fields, classes, triggers and emits in the body frame.
+        // Bind fields, classes and triggers in the body frame.
         for (p, src) in &tpl.fields {
             if fwd.fields.iter().any(|(q, _)| q == p) {
                 continue;
@@ -346,12 +354,6 @@ impl Runtime {
         for t in &tpl.triggers {
             fwd.triggers.push(BoundTrigger {
                 tpl: t.clone(),
-                frame,
-            });
-        }
-        for e in &tpl.emits {
-            fwd.emits.push(BoundEmit {
-                tpl: e.clone(),
                 frame,
             });
         }
@@ -384,8 +386,19 @@ impl Runtime {
                     SmallVec::from_elem(Id::NULL, wt.inputs.len());
                 let global = self.global_frame;
                 let wframe = self.create_frame(wt.frame, Some(global), &mut |rt, sd, frame| {
-                    let SlotDef::Input(i) = sd else {
-                        return Id::NULL;
+                    let i = match sd {
+                        SlotDef::Input(i) => i,
+                        // Takes the value of its expression whenever that
+                        // changes, and `set` changes it in between.
+                        SlotDef::State(src) => {
+                            let b = rt.bind(src, frame);
+                            let state = rt.new_source(rt.read(&b));
+                            if let BSrc::Cell(c) = b {
+                                rt.add_effect(c, Effect::State(state));
+                            }
+                            return state;
+                        }
+                        _ => return Id::NULL,
                     };
                     let i = *i as usize;
                     let default = rt.bind(&wt.inputs[i].1, frame);
@@ -423,15 +436,23 @@ impl Runtime {
                     input_cells[i] = cell;
                     cell
                 });
+                let states = wt
+                    .states
+                    .iter()
+                    .map(|(_, slot)| self.frames[wframe].slots[*slot as usize])
+                    .collect();
                 fwd.levels.push(Level {
                     widget: w,
                     inputs: input_cells,
+                    states,
                 });
 
+                let depth = ctx.inst.map_or(0, |i| self.insts[i].depth) + 1;
                 let inst = self.insts.insert(Inst {
                     usage: r,
                     frame,
                     inst: ctx.inst,
+                    depth,
                 });
                 self.own(Owned::Inst(inst));
 
@@ -494,9 +515,9 @@ impl Runtime {
             in_dirty_list: false,
             children: Vec::new(),
             triggers: fwd.triggers,
-            emits: fwd.emits,
             intrinsic: fwd.intrinsic,
             value_prop: Value::Null,
+            scroll: None,
         });
         self.own(Owned::Elem(elem));
 
@@ -594,6 +615,7 @@ impl Runtime {
             match &t.tpl.kind {
                 TriggerKind::Load => self.pending_loads.push((elem, i as u16)),
                 TriggerKind::Event => self.event_handlers.push((elem, i as u16)),
+                TriggerKind::DownOutside => self.outside_handlers.push((elem, i as u16)),
                 TriggerKind::Changed(src) | TriggerKind::Push(src) => {
                     let watched = match src {
                         ExprSrc::Dyn(e)
@@ -621,6 +643,7 @@ impl Runtime {
                 }
                 TriggerKind::ClassAdded(_)
                 | TriggerKind::ClassRemoved(_)
+                | TriggerKind::Interaction(_)
                 | TriggerKind::AnimationEnd(_)
                 | TriggerKind::AnimationStop(_) => {}
             }

@@ -173,11 +173,11 @@ layout div {
 }
 
 layout button {
-  emit "button pressed" on down;
+  on down { emit "button pressed"; }
 }
 
 layout slider {
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
 }
 
 layout toast {
@@ -422,4 +422,29 @@ animation a if not @debug { keyframes { 0 { scale: 1; } } }
     assert!(matches!(&m.items[3], Item::Def(d) if d.condition.is_some()));
     assert!(matches!(&m.items[4], Item::Animation(a) if a.condition.is_some()));
     assert!(parse("layout p { text: @; }").is_err());
+}
+
+#[test]
+fn widget_state() {
+    let m = parse("def w { state n = 0; layout button { on load { set n = $n + 1; } } }").unwrap();
+    let Item::Def(d) = &m.items[0] else { panic!() };
+    assert!(matches!(d.body[0], BodyItem::State(_)));
+    let BodyItem::Child(root) = &d.body[1] else {
+        panic!()
+    };
+    let BodyItem::On(t) = &root.body[0] else {
+        panic!()
+    };
+    assert!(matches!(&t.actions[0], Action::SetState(name, _) if name.name == "n"));
+
+    // A property named `set` is still a property.
+    parse("layout div { on load { set: 1; } }").unwrap();
+
+    let err = parse("layout button { emit 1 on click; }").unwrap_err();
+    assert!(err.message.contains("`on` block"), "{}", err.message);
+
+    let err = parse("state x = 5;").unwrap_err();
+    assert!(err.message.contains("def"), "{}", err.message);
+    let err = parse("layout div { on load { set n: 1; } }").unwrap_err();
+    assert!(err.message.contains("`=`"), "{}", err.message);
 }

@@ -28,6 +28,10 @@ pub(crate) enum SlotDef {
     Value(ExprSrc),
     /// A widget input, by index.
     Input(u16),
+    /// A widget `state`, with its expression. The state takes the value of
+    /// the expression when it is created and whenever the expression
+    /// changes; `set` changes it in between.
+    State(ExprSrc),
     /// The `$value` of an interactive widget.
     Intrinsic,
     /// A `for local x of ...` loop variable.
@@ -106,8 +110,6 @@ pub(crate) struct ElemTpl {
     pub classes: Vec<(u16, Option<ExprSrc>)>,
     /// `on` blocks.
     pub triggers: Vec<Arc<TriggerTpl>>,
-    /// `emit` statements.
-    pub emits: Vec<Arc<EmitTpl>>,
     /// Children.
     pub children: Vec<ChildItem>,
 }
@@ -121,6 +123,8 @@ pub(crate) struct WidgetTpl {
     pub frame: u32,
     /// The inputs as `(name, default)`.
     pub inputs: Vec<(PropId, ExprSrc)>,
+    /// The states as `(name, slot in the widget frame)`.
+    pub states: Vec<(Arc<str>, u16)>,
     /// The root layout.
     pub root: ElemTpl,
 }
@@ -200,6 +204,11 @@ pub(crate) enum TriggerKind {
     PropertyChanged(PropId),
     /// `on target-changed(name)`: the target changed.
     TargetChanged(PropId),
+    /// `on click`, `on hover`, ...: the user interacted with the element.
+    Interaction(InteractionKind),
+    /// `on down-outside`: the pointer was pressed outside of the element and
+    /// its descendants.
+    DownOutside,
 }
 
 /// A compiled `on` block.
@@ -224,6 +233,8 @@ pub(crate) enum ActionTpl {
     Set(PropId, ExprSrc, PropFlags),
     /// `emit value [if cond];`
     Emit(ExprSrc, Option<ExprSrc>),
+    /// `set state = value;`
+    SetState(VarRef, ExprSrc),
 }
 
 /// The flags of a property assignment.
@@ -261,17 +272,6 @@ pub(crate) enum ThenTpl {
     Play(PlayTpl),
     /// `then emit value [if cond]`, followed by the next step.
     Emit(ExprSrc, Option<ExprSrc>, Option<Box<ThenTpl>>),
-}
-
-/// A compiled `emit` statement.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct EmitTpl {
-    /// The interaction.
-    pub on: InteractionKind,
-    /// The emitted value.
-    pub value: ExprSrc,
-    /// The condition.
-    pub condition: Option<ExprSrc>,
 }
 
 /// A compiled NekoMaid program, ready to be instantiated.
@@ -933,7 +933,7 @@ impl Compiler {
         let n = f.slots.len();
         let deps = |slot: &SlotDef| -> Vec<u16> {
             match slot {
-                SlotDef::Value(ExprSrc::Dyn(e)) => e
+                SlotDef::Value(ExprSrc::Dyn(e)) | SlotDef::State(ExprSrc::Dyn(e)) => e
                     .refs
                     .iter()
                     .filter(|r| r.frame == frame)
@@ -989,9 +989,11 @@ impl Compiler {
         let mut spans = Vec::new();
         let mut input_decls = Vec::new();
         let mut local_decls = Vec::new();
+        let mut state_decls = Vec::new();
         let mut root = None;
         for b in &d.body {
             match b {
+                BodyItem::State(s) => state_decls.push(s),
                 BodyItem::Input(i) => {
                     names.insert(i.name.name.clone(), slots.len() as u16);
                     slots.push(SlotDef::Input(input_decls.len() as u16));
@@ -1042,12 +1044,6 @@ impl Compiler {
                         "`on` must be inside the widget's layout",
                     ));
                 }
-                BodyItem::Emit(e) => {
-                    return Err(NekoError::new(
-                        e.span,
-                        "`emit` must be inside the widget's layout",
-                    ));
-                }
             }
         }
         for l in &local_decls {
@@ -1060,6 +1056,17 @@ impl Compiler {
             names.insert(l.name.name.clone(), slots.len() as u16);
             slots.push(SlotDef::Value(ExprSrc::Const(Value::Null)));
             spans.push(l.name.span);
+        }
+        for s in &state_decls {
+            if names.contains_key(&s.name.name) {
+                return Err(NekoError::new(
+                    s.name.span,
+                    format!("`${}` is already defined in this widget", s.name.name),
+                ));
+            }
+            names.insert(s.name.name.clone(), slots.len() as u16);
+            slots.push(SlotDef::State(ExprSrc::Const(Value::Null)));
+            spans.push(s.name.span);
         }
         let root = root.unwrap();
         if root.output.is_some() || root.for_each.is_some() || root.condition.is_some() {
@@ -1081,6 +1088,11 @@ impl Compiler {
         for (i, l) in local_decls.iter().enumerate() {
             let e = self.expr(&l.value)?;
             self.prog.frames[frame as usize].slots[first_local + i] = SlotDef::Value(e);
+        }
+        let first_state = first_local + local_decls.len();
+        for (i, s) in state_decls.iter().enumerate() {
+            let e = self.expr(&s.value)?;
+            self.prog.frames[frame as usize].slots[first_state + i] = SlotDef::State(e);
         }
         // Inputs depend on their default expressions.
         let mut input_deps: Vec<Vec<u16>> = Vec::new();
@@ -1104,10 +1116,16 @@ impl Compiler {
         let root = root?;
         self.scopes.pop();
 
+        let states = state_decls
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (Arc::from(s.name.name.as_str()), (first_state + i) as u16))
+            .collect();
         Ok(WidgetTpl {
             name: Arc::from(d.name.name.as_str()),
             frame,
             inputs,
+            states,
             root,
         })
     }
@@ -1268,6 +1286,12 @@ impl Compiler {
                         "`input` can only be declared at the top of a `def` block",
                     ));
                 }
+                BodyItem::State(v) => {
+                    return Err(NekoError::new(
+                        v.name.span,
+                        "`state` can only be declared at the top of a `def` block",
+                    ));
+                }
                 BodyItem::Var(v) => {
                     return Err(NekoError::new(
                         v.name.span,
@@ -1296,7 +1320,7 @@ impl Compiler {
         if frame.is_some() {
             self.scopes.pop();
         }
-        let (fields, (inherit, target), inputs, classes, triggers, emits, children) = result?;
+        let (fields, (inherit, target), inputs, classes, triggers, children) = result?;
 
         Ok(ElemTpl {
             kind,
@@ -1311,7 +1335,6 @@ impl Compiler {
             inputs,
             classes,
             triggers,
-            emits,
             children,
         })
     }
@@ -1372,7 +1395,6 @@ impl Compiler {
             Vec<(u16, ExprSrc)>,
             Vec<(u16, Option<ExprSrc>)>,
             Vec<Arc<TriggerTpl>>,
-            Vec<Arc<EmitTpl>>,
             Vec<ChildItem>,
         ),
         NekoError,
@@ -1392,7 +1414,6 @@ impl Compiler {
         let mut inputs: Vec<(u16, ExprSrc)> = Vec::new();
         let mut classes = Vec::new();
         let mut triggers = Vec::new();
-        let mut emits = Vec::new();
         let mut children = Vec::new();
 
         for b in &l.body {
@@ -1471,41 +1492,27 @@ impl Compiler {
                     }
                     children.push(ChildItem::Output(name, target));
                 }
-                BodyItem::On(t) => triggers.push(Arc::new(self.trigger(t)?)),
-                BodyItem::Emit(e) => {
-                    if !native.is_interactive() {
+                BodyItem::On(t) => {
+                    let tpl = self.trigger(t)?;
+                    if let TriggerKind::Interaction(kind) = tpl.kind
+                        && !kind.works_on(native)
+                    {
                         return Err(NekoError::new(
-                            e.span,
+                            t.kind.span,
                             format!(
-                                "`emit` can only be used on interactive elements (button, slider, text-input, checkbox), but `{}` is a `{}`",
+                                "`on {}` never fires on `{}`, which is a `{}`; {}",
+                                t.kind.name,
                                 l.widget.name,
-                                native.name()
+                                native.name(),
+                                kind.works_on_hint()
                             ),
                         ));
                     }
-                    let on_ident = e.on.as_ref().unwrap();
-                    let Some(on) = InteractionKind::from_name(&on_ident.name) else {
-                        return Err(NekoError::new(
-                            on_ident.span,
-                            format!(
-                                "unknown interaction `{}`; expected one of down, up, click, hover, leave, changed, submit, focus, blur",
-                                on_ident.name
-                            ),
-                        ));
-                    };
-                    let value = self.expr(&e.value)?;
-                    let condition = match &e.condition {
-                        Some(c) => Some(self.expr(c)?),
-                        None => None,
-                    };
-                    emits.push(Arc::new(EmitTpl {
-                        on,
-                        value,
-                        condition,
-                    }));
+                    triggers.push(Arc::new(tpl));
                 }
                 BodyItem::Local(_)
                 | BodyItem::Input(_)
+                | BodyItem::State(_)
                 | BodyItem::Var(_)
                 | BodyItem::Style(_)
                 | BodyItem::Id(_) => {}
@@ -1519,7 +1526,6 @@ impl Compiler {
             inputs,
             classes,
             triggers,
-            emits,
             children,
         ))
     }
@@ -1570,8 +1576,16 @@ impl Compiler {
             }
             "class-added" => TriggerKind::ClassAdded(class_arg(self)?),
             "class-removed" => TriggerKind::ClassRemoved(class_arg(self)?),
-            "changed" | "change" => TriggerKind::Changed(expr_arg(self)?),
+            "changed" | "change" if t.arg.is_some() => TriggerKind::Changed(expr_arg(self)?),
             "push" => TriggerKind::Push(expr_arg(self)?),
+            "down-outside" | "press-outside" => {
+                no_arg()?;
+                TriggerKind::DownOutside
+            }
+            name if InteractionKind::from_name(name).is_some() => {
+                no_arg()?;
+                TriggerKind::Interaction(InteractionKind::from_name(name).unwrap())
+            }
             kind @ ("property-changed" | "target-changed") => {
                 match t.arg.as_ref().map(|a| &a.kind) {
                     Some(ExprKind::Lit(Value::String(name))) => {
@@ -1621,7 +1635,7 @@ impl Compiler {
                 return Err(NekoError::new(
                     t.kind.span,
                     format!(
-                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, animation-stop, property-changed or target-changed"
+                        "unknown trigger `{other}`; expected load, event, class-added, class-removed, changed, push, animation-end, animation-stop, property-changed, target-changed, down-outside, or an interaction: down, up, click, hover, leave, submit, focus, blur"
                     ),
                 ));
             }
@@ -1664,6 +1678,10 @@ impl Compiler {
                     Action::Emit(e) => {
                         let (value, cond) = self.emit_action(e)?;
                         ActionTpl::Emit(value, cond)
+                    }
+                    Action::SetState(name, value) => {
+                        let r = self.settable(name)?;
+                        ActionTpl::SetState(r, self.expr(value)?)
                     }
                 });
             }
@@ -2017,6 +2035,41 @@ impl Compiler {
             }
         }
         None
+    }
+
+    /// Resolves the target of `set`: a `state` of the enclosing widget, or a
+    /// global `var`, as `$name` would.
+    fn settable(&self, name: &Ident) -> Result<VarRef, NekoError> {
+        let n = &name.name;
+        let Some(r) = self.lookup(n) else {
+            return Err(NekoError::new(
+                name.span,
+                format!("unknown variable `${n}`"),
+            ));
+        };
+        let slot = self.prog.frames[r.frame as usize]
+            .slots
+            .get(r.slot as usize);
+        if matches!(slot, Some(SlotDef::State(_))) {
+            return Ok(r);
+        }
+        if self.scopes.first().is_some_and(|g| g.frame == r.frame) {
+            if self.prog.global_index.contains_key(n.as_str()) {
+                return Ok(r);
+            }
+            return Err(NekoError::new(
+                name.span,
+                format!(
+                    "`${n}` is a `local`, which cannot be changed; declare it with `var` to change it with `set`"
+                ),
+            ));
+        }
+        Err(NekoError::new(
+            name.span,
+            format!(
+                "`${n}` cannot be changed; `set` only changes a widget's `state`s and global `var`s"
+            ),
+        ))
     }
 
     /// Compiles an expression.

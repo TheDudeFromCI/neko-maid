@@ -353,7 +353,7 @@ fn native_classes_and_emits() {
 style button +hover { background-color: gray; }
 style button +down { background-color: black; }
 layout button {
-  emit "button pressed" on down;
+  on down { emit "button pressed"; }
   with p { text: "click"; }
 }
 layout p {
@@ -389,7 +389,7 @@ fn disabled_elements() {
     let mut r = rt(r#"
 var locked = true;
 style button +disabled { background-color: gray; }
-layout button { disabled: $locked; emit "x" on click; }
+layout button { disabled: $locked; on click { emit "x"; } }
 "#);
     let b = elems(&r)[0];
     assert!(!r.is_enabled(b));
@@ -405,7 +405,7 @@ fn slider_values() {
 var volume = 0.25;
 layout slider {
   value: $volume;
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
   with p { text: "Volume: " + $value; }
 }
 "#);
@@ -1270,4 +1270,431 @@ layout div {
     assert_eq!(get(&r, named, "width"), Value::Pixels(30.0));
     // Unnamed elements start over.
     assert_eq!(r.intrinsic(plain), Some(&Value::Number(0.5)));
+}
+
+#[test]
+fn recursive_widgets() {
+    let mut r = rt(r#"
+        var tree = {
+            name: "root",
+            children: [
+                { name: "a", children: [{ name: "a1", children: [] }] },
+                { name: "b", children: [] },
+            ],
+        };
+        def node {
+            input item = null;
+            layout div {
+                with p { text: $item.name; }
+                with node for local c of $item.children { item: $c; }
+            }
+        }
+        layout node { item: $tree; }
+    "#);
+    assert_eq!(texts(&r), ["root", "a", "a1", "b"]);
+
+    let leaf = Value::dict([
+        ("name", Value::from("y")),
+        ("children", Value::from(Vec::<Value>::new())),
+    ]);
+    let root = Value::dict([
+        ("name", Value::from("x")),
+        ("children", Value::from(vec![leaf])),
+    ]);
+    set(&mut r, "tree", root);
+    r.settle();
+    assert_eq!(texts(&r), ["x", "y"]);
+}
+
+#[test]
+fn endless_widget_recursion_stops() {
+    let r = rt(r#"
+        def node { layout div { with node; } }
+        layout node;
+    "#);
+    assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
+    assert!(r.reported.iter().any(|m| m.contains("nested more than")));
+
+    // A condition that is always true does not stop it either.
+    let r = rt(r#"
+        var on = true;
+        def node { layout div { with node if $on; } }
+        layout node;
+    "#);
+    assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
+}
+
+const SPINNER: &str = r#"
+def number-spinner {
+  input start = 0;
+  state count = $start;
+
+  layout div {
+    with button {
+      on click { set count = $count - 1; }
+      with p { text: "-"; }
+    }
+    with p { text: $count; }
+    with button {
+      on click { set count = $count + 1; emit $count; }
+      with p { text: "+"; }
+    }
+  }
+}
+"#;
+
+/// Clicks a button, as the input system does.
+fn press(r: &mut Runtime, button: Id) {
+    r.set_native_class(button, native_class::DOWN, true);
+    r.interact(button, InteractionKind::Down);
+    r.update(0.0);
+    r.set_native_class(button, native_class::DOWN, false);
+    r.interact(button, InteractionKind::Up);
+    r.interact(button, InteractionKind::Click);
+    r.update(0.0);
+}
+
+fn buttons(r: &Runtime) -> Vec<Id> {
+    elems(r)
+        .into_iter()
+        .filter(|e| r.elems[*e].native == NativeKind::Button)
+        .collect()
+}
+
+#[test]
+fn widget_state_is_set_by_on_blocks() {
+    let mut r = rt(&format!(
+        "{SPINNER} layout div {{ with number-spinner {{ start: 5; }} with number-spinner; }}"
+    ));
+    assert_eq!(texts(&r), ["-", "5", "+", "-", "0", "+"]);
+    let b = buttons(&r);
+    press(&mut r, b[1]);
+    press(&mut r, b[1]);
+    press(&mut r, b[0]);
+    // Each instance has its own state.
+    press(&mut r, b[2]);
+    assert_eq!(texts(&r), ["-", "6", "+", "-", "-1", "+"]);
+    // Actions after `set` see the new value.
+    let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
+    assert_eq!(events, [Value::from(6), Value::from(7)]);
+}
+
+#[test]
+fn widget_state_follows_its_expression() {
+    let mut r = rt(&format!(
+        "{SPINNER} var s = 1; layout number-spinner {{ start: $s; }}"
+    ));
+    assert_eq!(texts(&r), ["-", "1", "+"]);
+    let b = buttons(&r);
+    press(&mut r, b[1]);
+    assert_eq!(texts(&r), ["-", "2", "+"]);
+    // A change to its expression wins over `set`...
+    set(&mut r, "s", 10);
+    assert_eq!(texts(&r), ["-", "10", "+"]);
+    // ...until the next `set`.
+    press(&mut r, b[0]);
+    assert_eq!(texts(&r), ["-", "9", "+"]);
+    // Setting the expression to the value it already had changes nothing.
+    set(&mut r, "s", 10);
+    assert_eq!(texts(&r), ["-", "9", "+"]);
+}
+
+#[test]
+fn widget_state_triggers_changed() {
+    let mut r = rt(r#"
+def toggle {
+  state on = false;
+  layout button {
+    class active if $on;
+    on click { set on = not $on; }
+    on changed($on) local v { emit "toggled " + $v; }
+    with p if $on { text: "on"; }
+  }
+}
+layout toggle;
+"#);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), ["on"]);
+    press(&mut r, b);
+    assert!(texts(&r).is_empty());
+    let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
+    assert_eq!(
+        events,
+        [Value::from("toggled true"), Value::from("toggled false")]
+    );
+}
+
+#[test]
+fn named_widgets_keep_their_state() {
+    let src = format!(
+        "{SPINNER} var shown = true; layout div {{
+            with number-spinner if $shown {{ id lives; }}
+            with number-spinner if $shown;
+        }}"
+    );
+    let mut r = rt(&src);
+    let b = buttons(&r);
+    press(&mut r, b[1]);
+    press(&mut r, b[3]);
+    assert_eq!(texts(&r), ["-", "1", "+", "-", "1", "+"]);
+    set(&mut r, "shown", false);
+    set(&mut r, "shown", true);
+    assert_eq!(texts(&r), ["-", "1", "+", "-", "0", "+"]);
+
+    // Also across rebuilds, such as hot reloads.
+    let saved = r.take_saved();
+    let program = compile(&parse(&src).unwrap()).unwrap();
+    let r = Runtime::with_saved(Arc::new(program), saved);
+    assert_eq!(texts(&r), ["-", "1", "+", "-", "0", "+"]);
+}
+
+#[test]
+fn endless_state_loops_stop() {
+    let mut r = rt(r#"
+def counter {
+  state n = 0;
+  layout p {
+    text: $n;
+    on changed($n) { set n = $n + 1; }
+    on load { set n = 1; }
+  }
+}
+layout counter;
+"#);
+    r.update(0.0);
+    assert!(r.reported.iter().any(|m| m.contains("`set`s in one frame")));
+}
+
+#[test]
+fn interaction_triggers_run_any_action() {
+    let mut r = rt(r#"
+layout slider {
+  on hover { background-color: red; }
+  on changed local v if $v > 0.5 { emit "high " + $v; }
+}
+"#);
+    let s = elems(&r)[0];
+    r.interact(s, InteractionKind::Hover);
+    r.update(0.0);
+    assert_eq!(get(&r, s, "background-color"), Value::from("red"));
+    r.set_intrinsic(s, Value::Number(0.2));
+    r.set_intrinsic(s, Value::Number(0.75));
+    r.update(0.0);
+    let events: Vec<Value> = r.outgoing.drain(..).map(|e| e.value).collect();
+    assert_eq!(events, [Value::from("high 0.75")]);
+}
+
+#[test]
+fn docs_collapsible_example() {
+    let mut r = rt(r#"
+animation turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
+animation fade-in {
+  time: 0.2s;
+  keyframes {
+    0 { opacity: 0 inherit; translate-y: -6px; }
+    1 { opacity: 1 inherit; translate-y: 0px; }
+  }
+}
+def collapsible {
+  input title = "";
+  input open = false;
+  state expanded = $open;
+  layout div {
+    flex-direction: column;
+    with button {
+      on click { set expanded = not $expanded; }
+      with p {
+        text: ">";
+        rotation: if $expanded then 90 else 0 target;
+        on target-changed(rotation) { play turn continue; }
+      }
+      with p { text: $title; }
+    }
+    with div if $expanded {
+      on load { play fade-in; }
+      output;
+    }
+  }
+}
+layout collapsible {
+  title: "Settings";
+  with p { text: "Volume"; }
+}
+"#);
+    assert_eq!(texts(&r), [">", "Settings"]);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), [">", "Settings", "Volume"]);
+    let arrow = elems(&r)[2];
+    r.update(0.075);
+    let half = get(&r, arrow, "rotation").as_f64().unwrap();
+    assert!(half > 0.0 && half < 90.0, "{half}");
+    r.update(0.2);
+    assert_eq!(get(&r, arrow, "rotation"), Value::from(90));
+    press(&mut r, b);
+    assert_eq!(texts(&r), [">", "Settings"]);
+}
+
+#[test]
+fn docs_menu_example() {
+    let mut r = rt(r#"
+def menu {
+  state open = false;
+  layout div {
+    on down-outside { set open = false; }
+    with button {
+      on click { set open = not $open; }
+      with p { text: "Menu"; }
+    }
+    with div if $open {
+      position: absolute;
+      top: 100%;
+      global-z-index: 100;
+      output;
+    }
+  }
+}
+layout menu { with p { text: "Item"; } }
+"#);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), ["Menu", "Item"]);
+    r.down_outside(|_| false);
+    r.update(0.0);
+    assert_eq!(texts(&r), ["Menu"]);
+}
+
+#[test]
+fn endless_mutual_widget_recursion_stops() {
+    let r = rt(r#"
+        def a { layout div { with b; } }
+        def b { layout div { with a; } }
+        layout a;
+    "#);
+    assert_eq!(elems(&r).len(), MAX_WIDGET_DEPTH as usize);
+    assert!(
+        r.reported
+            .iter()
+            .any(|m| m.contains("nested more than") && m.contains("`a`")),
+        "{:?}",
+        r.reported
+    );
+
+    // Data-driven mutual recursion still works, and stops with the data.
+    let r = rt(r#"
+        var tree = { name: "1", kids: [{ name: "2", kids: [{ name: "3", kids: [] }] }] };
+        def a {
+            input item = null;
+            layout div {
+                with p { text: "a" + $item.name; }
+                with b for local k of $item.kids { item: $k; }
+            }
+        }
+        def b {
+            input item = null;
+            layout div {
+                with p { text: "b" + $item.name; }
+                with a for local k of $item.kids { item: $k; }
+            }
+        }
+        layout a { item: $tree; }
+    "#);
+    assert_eq!(texts(&r), ["a1", "b2", "a3"]);
+    assert!(r.reported.is_empty());
+}
+
+#[test]
+fn set_changes_global_vars() {
+    let mut r = rt(r#"
+var dirty = false;
+
+def custom-checkbox {
+  input value = false;
+  layout checkbox {
+    value: $value;
+    on change { set dirty = true; }
+  }
+}
+
+layout div {
+  with custom-checkbox;
+  with custom-checkbox;
+  with custom-checkbox;
+  with p { text: if $dirty then "unsaved" else "saved"; }
+}
+"#);
+    let boxes: Vec<Id> = elems(&r)
+        .into_iter()
+        .filter(|e| r.elems[*e].native == NativeKind::Checkbox)
+        .collect();
+    assert_eq!(boxes.len(), 3);
+    assert_eq!(texts(&r), ["saved"]);
+
+    // Any of the checkboxes marks the settings as changed.
+    r.set_intrinsic(boxes[1], Value::Bool(true));
+    r.update(0.0);
+    assert_eq!(texts(&r), ["unsaved"]);
+    assert_eq!(
+        r.get_global(r.program.global_index["dirty"]),
+        Some(&Value::Bool(true))
+    );
+
+    // The engine saves and resets it; the last change wins.
+    set(&mut r, "dirty", false);
+    assert_eq!(texts(&r), ["saved"]);
+    r.set_intrinsic(boxes[2], Value::Bool(true));
+    r.update(0.0);
+    assert_eq!(texts(&r), ["unsaved"]);
+}
+
+#[test]
+fn set_prefers_a_widget_state_over_a_global() {
+    let mut r = rt(r#"
+var count = 100;
+def counter {
+  state count = 0;
+  layout button {
+    on click { set count = $count + 1; }
+    with p { text: $count; }
+  }
+}
+layout div {
+  with counter;
+  with p { text: $count; }
+}
+"#);
+    let b = buttons(&r)[0];
+    press(&mut r, b);
+    assert_eq!(texts(&r), ["1", "100"]);
+}
+
+#[test]
+fn docs_volume_sliders_example() {
+    let mut r = rt(r#"
+var music = 0.5;
+var sfx = 0.5;
+def volume-slider { layout slider { min: 0; max: 1; } }
+layout div {
+  with volume-slider { value: $music; on changed local v { set music = $v; } }
+  with volume-slider { value: $sfx;   on changed local v { set sfx = $v; } }
+}
+"#);
+    let sliders = elems(&r);
+    let (music, sfx) = (sliders[1], sliders[2]);
+    r.set_intrinsic(sfx, Value::Number(0.25));
+    r.update(0.0);
+    let get_var = |r: &Runtime, n: &str| r.get_global(r.program.global_index[n]).cloned();
+    assert_eq!(get_var(&r, "sfx"), Some(Value::Number(0.25)));
+    assert_eq!(get_var(&r, "music"), Some(Value::Number(0.5)));
+    r.set_intrinsic(music, Value::Number(1.0));
+    r.update(0.0);
+    assert_eq!(get_var(&r, "music"), Some(Value::Number(1.0)));
 }

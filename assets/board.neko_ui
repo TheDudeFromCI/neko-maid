@@ -28,7 +28,7 @@ def cell {
     class active if $active;
     width: $cell-size;
     height: $cell-size;
-    emit [$x, $y] on click;
+    on click { emit [$x, $y]; }
   }
 }
 

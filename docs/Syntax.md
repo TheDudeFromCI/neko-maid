@@ -25,8 +25,10 @@ one wins.
 - [Animations](#animations)
 - [Targets](#targets)
 - [Imports](#imports)
+- [Built-in widgets](#built-in-widgets)
 - [Compile-time args](#compile-time-args)
 - [Properties](#properties)
+- [Scrolling](#scrolling)
 - [Functions](#functions)
 - [Using NekoMaid from Rust](#using-nekomaid-from-rust)
 
@@ -99,8 +101,9 @@ them are reported as compile errors.
 
 ## Variables
 
-All variables are read only inside of NekoMaid. They are referenced with `$`.
-Variable names may contain dashes, so write `$a - $b` with spaces.
+Variables are referenced with `$`. Variable names may contain dashes, so
+write `$a - $b` with spaces. Most variables are read only: only global `var`s
+and widget [`state`s](#state) can be changed, with `set` in `on` blocks.
 
 ### Global variables
 
@@ -110,8 +113,56 @@ time. The value given is the default.
 ```nekomaid
 var scale = 1.0;
 var player = { name: "Neko", hp: 10 };
-var doubled = $scale * 2;   // recomputed when $scale changes, unless the engine sets it
+var doubled = $scale * 2;   // recomputed when $scale changes, unless it is set
 ```
+
+The UI can change them too, with `set <name> = <value>;` in an `on` block,
+anywhere in the file, including inside widgets. Whichever changed a variable
+last wins, the engine or `set`, and the value is kept when the file is hot
+reloaded. This is useful for state the whole UI shares, such as whether any
+setting changed since the last save:
+
+```nekomaid
+var dirty = false;
+
+def setting-checkbox {
+  layout checkbox {
+    on changed { set dirty = true; }
+  }
+}
+
+layout div {
+  with setting-checkbox;
+  with setting-checkbox;
+  with p { text: if $dirty then "Unsaved changes" else "Saved"; }
+}
+```
+
+```rust
+// After saving, the engine marks the settings as saved again. The next
+// change to any checkbox sets it back to true.
+tree.set_var("dirty", false);
+```
+
+A widget that sets a global needs the file it is used in to declare it,
+just like a widget that reads one. When each use of a widget should change a
+different variable, such as the music and the sound effects volume, set it
+where the widget is used instead:
+
+```nekomaid
+var music = 0.5;
+var sfx = 0.5;
+
+def volume-slider { layout slider { min: 0; max: 1; } }
+
+layout div {
+  with volume-slider { value: $music; on changed local v { set music = $v; } }
+  with volume-slider { value: $sfx;   on changed local v { set sfx = $v; } }
+}
+```
+
+The engine does not hear about changes made with `set`. Read them with
+`NekoUITree::get_var` when needed, or `emit` an event as well.
 
 ### Top level local variables
 
@@ -357,7 +408,7 @@ layout div {
 }
 ```
 
-Interactive native widgets also receive **native classes** automatically:
+Elements also receive **native classes** automatically:
 
 | Class      | When                                           |
 | ---------- | ---------------------------------------------- |
@@ -369,7 +420,25 @@ Interactive native widgets also receive **native classes** automatically:
 ```nekomaid
 style button +hover { background-color: #945710; }
 style button +down { background-color: #8f7a65; }
+style div +card +hover { border-color: white; }
 ```
+
+### The pointer
+
+As in HTML, the pointer is over the topmost element under it and all of that
+element's ancestors. So a `div` stays hovered while the pointer is over a
+button inside of it, and the button works as usual. A click on the button is
+also a click on the `div`. Elements drawn over others, such as a dialog over
+the rest of the UI, hide what is below them from the pointer, but never hide
+their own ancestors, even when a descendant is drawn outside of its parent.
+
+Only elements that draw something (a background color, an image or text),
+react to the pointer (interactive widgets, and elements with a `hover` or
+`down` style or an [interaction trigger](#triggers)), or scroll can be under
+the pointer. Transparent containers, such as a full screen layout, let the
+pointer through to whatever is below them. To make an invisible element catch
+the pointer, such as a backdrop that closes a dialog, give it an `on click`
+block or a nearly transparent background.
 
 ## Widgets
 
@@ -413,40 +482,188 @@ and forwarded fields can set that widget's inputs.
 Inside of a widget, only globals, the widget's inputs and its locals are
 visible. Variables from where the widget is used are not.
 
-### Outputs
-
-A widget can define named outputs where the children given to it are placed.
-Children choose an output with `in`; without it they go to the `default`
-output.
+A widget can use itself, for example to draw nested data of any depth. Put
+the inner use behind a `for` or `if` that eventually stops it:
 
 ```nekomaid
-def card {
+def outline-item {
+  input item = null;
+
   layout div {
-    with div { output head; }
-    with div { output body; }
+    with p { text: $item.name; }
+    // Stops at items without children.
+    with outline-item for local child of $item.children { item: $child; }
   }
-}
-
-layout card {
-  with p in head { text: "Title"; }
-  with p in body { text: "Content"; }
-}
-
-def tagline {
-  layout div {
-    // Shorthand for `output default;`
-    output;
-  }
-}
-
-layout tagline {
-  // No `in`, so this goes to the default output.
-  with p { text: "Tag"; }
 }
 ```
 
-Children placed into an output are evaluated where they are written, so they
-can use the variables of the place they were written in.
+Widgets nested more than 64 levels deep are not created, and a warning is
+logged, so a widget that uses itself without stopping does not hang the game.
+
+### State
+
+A `state` is a variable of each use of a widget, that `on` blocks inside the
+widget can change with `set`. It lets the elements of a widget act
+together, such as buttons that change a number shown next to them:
+
+```nekomaid
+def number-spinner {
+  input value = 0;
+  state count = $value;
+
+  layout div {
+    with button {
+      on click { set count = $count - 1; }
+      with p { text: "-"; }
+    }
+    with p { text: $count; }
+    with button {
+      on click { set count = $count + 1; }
+      with p { text: "+"; }
+    }
+  }
+}
+
+layout div {
+  with number-spinner { value: 5; }
+  with number-spinner;   // has its own count, starting at 0
+}
+```
+
+States are declared at the top of a `def`, next to its inputs, and every use
+of the widget has its own. Only `on` blocks inside the widget's `def` can
+`set` its states. When a state and a global variable have the same name,
+`$name` and `set name` inside the widget mean the state. Children given to the
+widget from outside cannot see or set them, just like its inputs and locals.
+
+#### Where the value comes from
+
+The expression after `=` is not just a starting value: the state follows it.
+A state has a value from two places, and the one that changed last wins:
+
+1. Its expression. When the widget is created, and whenever the expression's
+   value changes, the state takes that value.
+2. `set`. It changes the state until the expression changes again.
+
+This is the same rule as the `value` property of sliders, text inputs and
+checkboxes.
+
+It matters because an input is not a constant: where the widget is used, an
+input can be given any expression, including global variables that the
+engine changes. So the engine can control a widget, while the user can still
+change it:
+
+```nekomaid
+var players = 2;
+
+layout div {
+  // Starts at 2. The buttons change it, and so does the engine.
+  with number-spinner { value: $players; }
+}
+```
+
+```rust
+// Shows 4 right away, whatever the user had set it to.
+tree.set_var("players", 4);
+```
+
+Setting the variable to the value it already has changes nothing, so the
+user's choice is kept until the engine actually sends something new. To
+keep the engine up to date, `emit` the new value whenever the user changes it,
+and store it in the variable:
+
+```nekomaid
+def number-spinner {
+  input value = 0;
+  state count = $value;
+
+  layout div {
+    with button {
+      on click {
+        set count = $count + 1;
+        emit { players: $count };   // `$count` is already the new value
+      }
+      with p { text: "+"; }
+    }
+    with p { text: $count; }
+  }
+}
+```
+
+```rust
+fn on_ui_event(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoUITree>) {
+    for event in events.read() {
+        if let Some(players) = event.value.get("players") {
+            trees.get_mut(event.tree).unwrap().set_var("players", players.clone());
+        }
+    }
+}
+```
+
+#### Reacting to state
+
+Anything that reads a state updates when it changes: properties, classes,
+`if` and `for`, and `on changed($state)`. Actions after a `set` in the same
+`on` block already see the new value. This makes states work well with
+[targets](#targets) and animations. A section that opens and closes, with an
+arrow that turns and a body that fades in:
+
+```nekomaid
+animation turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
+
+animation fade-in {
+  time: 0.2s;
+  keyframes {
+    0 { opacity: 0 inherit; translate-y: -6px; }
+    1 { opacity: 1 inherit; translate-y: 0px; }
+  }
+}
+
+def collapsible {
+  input title = "";
+  input open = false;
+  state expanded = $open;
+
+  layout div {
+    flex-direction: column;
+
+    with button {
+      on click { set expanded = not $expanded; }
+      with p {
+        text: ">";
+        // The arrow turns to where it should be, instead of jumping.
+        rotation: if $expanded then 90 else 0 target;
+        on target-changed(rotation) { play turn continue; }
+      }
+      with p { text: $title; }
+    }
+
+    with div if $expanded {
+      on load { play fade-in; }
+      output;
+    }
+  }
+}
+
+layout collapsible {
+  title: "Settings";
+  with p { text: "Volume, controls, ..."; }
+}
+```
+
+#### Keeping state
+
+A widget used with an `id` keeps its states when it is removed and created
+again, or when the UI is rebuilt, like the other [named element](#named-elements)
+state. More than 4096 `set`s in one frame, as when an `on changed` sets the
+state it watches, stop with a warning.
 
 ## Conditions and Loops
 
@@ -501,13 +718,22 @@ removed at the end of the list.
 | `img`        | An image.                                                                               |
 | `button`     | A clickable container.                                                                  |
 | `slider`     | A horizontal slider. `$value` is a number between `min` and `max`.                      |
-| `text-input` | A single line text field. `$value` is the text.                                         |
+| `text-input` | A text field. `$value` is the text. Single line unless `multiline` is true.            |
 | `checkbox`   | A toggle. `$value` is a boolean.                                                        |
 
 `slider`, `text-input` and `checkbox` expose their current state as the
 `$value` variable inside their body and children. Setting the `value`
 property changes it from the outside (for example, from a global variable),
 and the user can change it through interaction.
+
+A `text-input` with `multiline: true` is a text area: Enter starts a new
+line, text wraps at the input's width (set `line-break` to change how), and
+Ctrl+Enter (Cmd+Enter on macOS) submits. In a single line input, Enter
+submits. Text that does not fit scrolls, keeping the end of the text, where
+the cursor is, in view, unless the text area's `overflow` is set. (It acts
+as if `scroll-follow: bottom` were set; `scroll-follow: false` stops it.)
+It also shows a thin scrollbar while the text does not fit; set
+`scrollbar-width` to change its width, or to 0 to hide it.
 
 ```nekomaid
 layout slider {
@@ -530,31 +756,20 @@ Events are values sent between the engine and the UI. They can be any type.
 
 ### Emitting events from the UI
 
-`emit <value> on <interaction> [if <condition>];` sends an event when the
-user interacts with an interactive element (`button`, `slider`, `text-input`,
-`checkbox`). Disabled elements do not emit events.
+`emit <value> [if <condition>];` inside an `on` block sends an event. Most
+often, the block is one of the [interaction triggers](#triggers), which run
+when the user does something to the element. Disabled elements do not react
+to interactions.
 
 ```nekomaid
 layout button {
-  emit "button pressed" on down;
+  on click { emit "button pressed"; }
 }
 
 layout slider {
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
 }
 ```
-
-| Interaction | When                                                    |
-| ----------- | ------------------------------------------------------- |
-| `down`      | The pointer was pressed on the element.                 |
-| `up`        | The pointer was released after pressing the element.    |
-| `click`     | The pointer was pressed and released over the element.  |
-| `hover`     | The pointer entered the element.                        |
-| `leave`     | The pointer left the element.                           |
-| `changed`   | The user changed the element's `$value`.                |
-| `submit`    | Enter was pressed in a text input.                      |
-| `focus`     | The element gained keyboard focus.                      |
-| `blur`      | The element lost keyboard focus.                        |
 
 Emitted events are sent to the engine as `NekoEvent` messages, and also
 trigger the UI's own `on event` blocks.
@@ -583,6 +798,7 @@ on <trigger> [local <name>] [if <condition>] {
   <property>: <value>;
   play <animation> [for <time>] [at <speed>] [loop <count>] [continue] [and play ...] [then play ... | then emit ...];
   emit <value> [if <condition>];
+  set <variable> = <value>;       // a global `var`, or a `state` of the widget
 }
 ```
 
@@ -598,6 +814,44 @@ on <trigger> [local <name>] [if <condition>] {
 | `animation-stop`     | An animation of the element stops for any reason: it ends, or it is stopped by `play none` or by being played again. Also `animation-stop(name)`. | The animation name |
 | `property-changed(name)` | The property's shown value changes, including by animations. | The new value |
 | `target-changed(name)` | The property's [target](#targets) changes. Animations do not change targets. | The new target |
+
+The user's interactions with an element are triggers too. Their `local` is the
+element's `$value`, for elements that have one, and `null` otherwise.
+
+| Trigger   | Fires when                                                         | Works on |
+| --------- | ------------------------------------------------------------------ | -------- |
+| `down`    | The pointer was pressed on the element. Also `press`.               | Any element |
+| `up`      | The pointer was released after pressing the element. Also `release`. | Any element |
+| `click`   | The pointer was pressed and released over the element.             | Any element |
+| `hover`   | The pointer entered the element. Also `enter`.                     | Any element |
+| `leave`   | The pointer left the element.                                      | Any element |
+| `changed` | The user changed the element's `$value`. (Without parentheses; `changed(expr)` watches an expression.) | `slider`, `text-input`, `checkbox` |
+| `submit`  | Enter was pressed in a text input. Ctrl+Enter in a multiline one.  | `text-input` |
+| `focus`   | The element gained keyboard focus.                                 | `text-input` |
+| `blur`    | The element lost keyboard focus.                                   | `text-input` |
+| `down-outside` | The pointer was pressed anywhere outside of the element and its descendants, even descendants drawn outside of its bounds. Also `press-outside`. | Any element |
+
+`down-outside` closes menus and popups when the user presses elsewhere:
+
+```nekomaid
+def menu {
+  state open = false;
+
+  layout div {
+    on down-outside { set open = false; }
+    with button {
+      on click { set open = not $open; }
+      with p { text: "Menu"; }
+    }
+    with div if $open {
+      position: absolute;
+      top: 100%;
+      global-z-index: 100;   // drawn over the rest of the UI
+      output;
+    }
+  }
+}
+```
 
 Property assignments inside an `on` block are evaluated once when the trigger
 fires, and override the element's fields until they are set again.
@@ -843,6 +1097,59 @@ another file, as if they were written where the `import` is. Layouts of the
 imported file are not drawn. When an imported file changes, files importing
 it are reloaded.
 
+## Built-in widgets
+
+NekoMaid comes with ready-made widgets, written in NekoMaid itself. Import
+them with the `neko://` prefix:
+
+```nekomaid
+import "neko://progress-bar";
+import "neko://loading-spinner";
+import "neko://tooltip";
+import "neko://dropdown";
+
+layout div {
+  with progress-bar { value: $loaded; }   // 0 to 1, slides to new values
+  with loading-spinner { size: 48px; color: #49f; }
+  with button {
+    with p { text: "Save"; }
+    with tooltip { text: "Saves the game."; }
+  }
+  with dropdown {
+    name: "resolution";
+    options: ["1280x720", "1920x1080"];
+    value: "1920x1080";
+  }
+}
+```
+
+| Import                    | Widget            | Inputs                                         |
+| ------------------------- | ----------------- | ---------------------------------------------- |
+| `neko://progress-bar`     | `progress-bar`    | `value` (0 to 1), `color`. Children are drawn centered on top of the bar. |
+| `neko://loading-spinner`  | `loading-spinner` | `size`, `thickness`, `color`, `speed` (turns per second). |
+| `neko://tooltip`          | `tooltip`         | `text`. Shown while the pointer is over its parent, which must be a `button`, `slider`, `text-input` or `checkbox`. Add the `neko-tooltip-below` class to show it below the parent. Children are drawn below the text. |
+| `neko://number-spinner`   | `number-spinner`  | `name`, `value`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
+| `neko://selector`         | `selector`        | `name`, `options`, `value`, `labels`. A row of options, one of which is selected. |
+| `neko://dropdown`         | `dropdown`        | `name`, `options`, `value`, `labels`, `placeholder`. A button that opens a list of options. |
+| `neko://scroll-pane`      | `scroll-pane`     | `vertical`, `horizontal`, `drag`, `follow` and `lock` (`top`, `bottom` or `null`, see `scroll-follow` and `scroll-lock`). A box whose content scrolls, with scrollbars. Its content keeps its size instead of shrinking to fit. |
+| `neko://tree-view`        | `tree-view`       | `name`, `item`, `open`, `arrow-toggle` (only the arrow opens and closes branches; the rest of the line only selects). Items are dicts with a `label`, an optional `value` and optional `children`; branches open and close when pressed. |
+
+The number spinner, selector, dropdown and tree view keep their value in a
+[state](#state), and emit `{ name: <name>, value: <value> }` when the user
+changes it (the tree view, when an item is pressed). Their `value` input
+(`open` for the tree view) follows its expression, so
+`with dropdown { value: $resolution; }` lets the engine change the choice
+with `set_var`. `options` is a list of values, and
+`labels` an optional dict of the text to show for each value, by value.
+Give them an `id` to keep their value when the UI is rebuilt.
+
+Their styles use classes that start with `neko-`, such as
+`div +neko-progress-fill`. Styles written after the import win, so they can
+be restyled freely. That also means a general style such as
+`style button { ... }` written after the import overrides theirs too, so
+prefer styles with a class of your own. See `src/widgets` for their source, and the `widgets`
+example.
+
 ## Compile-time args
 
 Compile-time args are settings that change how a file is compiled, such as
@@ -924,7 +1231,14 @@ Common CSS names work too, and mean the same as their NekoMaid names:
 (visible, clip, hidden, scroll), `scrollbar-width`, `overflow-clip-margin`,
 `overflow-clip-margin-box`, `left`, `top`, `right`, `bottom`, `width`,
 `height`, `min-width`, `min-height`, `max-width`, `max-height`,
-`aspect-ratio`, `z-index`, `visibility` (visible, hidden, inherited).
+`aspect-ratio`, `z-index`, `global-z-index`, `visibility` (visible, hidden,
+inherited).
+
+`z-index` only orders an element among its siblings. `global-z-index` draws
+the element, and its descendants, over or under the rest of the UI instead,
+ordered by the value, such as for dropdown lists and dialogs. It also decides
+which element is [under the pointer](#the-pointer). Leave it unset to keep the
+element in its parent's order.
 
 **Spacing:** `margin`, `padding` and `border-thickness`, plus their `-top`,
 `-left`, `-right` and `-bottom` variants. `gap`, `row-gap`, `column-gap`.
@@ -954,7 +1268,10 @@ stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 
 **Interactive widgets:** `disabled`, `value`, `min`, `max`, `step`
 (sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
-`placeholder`, `placeholder-color`, `max-length` (text inputs).
+`placeholder`, `placeholder-color`, `max-length`, `multiline` (text inputs).
+
+**Scrolling:** `drag-scroll`, `scrollbar-color`, `scrollbar-thumb-color`,
+`scroll-follow`, `scroll-lock` (see [Scrolling](#scrolling)).
 
 ### Metadata properties
 
@@ -988,6 +1305,73 @@ layout p {
 Metadata properties can be read in keyframes (`current.meta-hp`,
 `target.meta-hp`) and through the `local` of `property-changed` and
 `target-changed`, but not in other expressions.
+
+## Scrolling
+
+An element with `overflow`, `overflow-x` or `overflow-y` set to `scroll`
+clips its children and scrolls them with the mouse wheel. Hold Shift to
+scroll sideways; an element that only scrolls sideways also scrolls sideways
+with a plain wheel. The innermost element under the pointer scrolls first,
+and once it reaches its end, the wheel scrolls the one around it.
+
+Add `drag-scroll: true` to also scroll by pressing and dragging, as on a
+touch screen. Dragging a slider inside of it moves the slider instead, and a
+press that turned into a drag is not a click.
+
+An element with an [`id`](#named-elements) keeps its scroll position when it
+is removed and created again, or when the UI is rebuilt.
+
+`scrollbar-width` (in pixels) adds room for scrollbars to the padding along
+the edges that scroll, and draws them there. `scrollbar-color` colors the track, which
+is transparent by default, and `scrollbar-thumb-color` the part that shows
+where the view is. Dragging the thumb scrolls, and pressing the track moves
+the thumb there. A scrollbar hides while everything fits.
+
+```nekomaid
+style div +log {
+  height: 300px;
+  flex-direction: column;
+  overflow-y: scroll;
+  scrollbar-width: 8;
+  scrollbar-color: #ffffff14;
+  scrollbar-thumb-color: #ffffff66;
+}
+```
+
+`scroll-follow` scrolls to an edge whenever the content grows along it:
+`bottom` for a log or chat whose newest lines come last, `top` for a list
+whose newest items come first, and `left` or `right` for content that grows
+sideways. It also starts there. `false` or `none` turns it off.
+
+`scroll-lock` takes the same edges, but only follows while the view is
+already at that edge, within a few pixels. A user who scrolled away to read
+older lines is left where they are, and following starts again once they
+scroll back to the edge. It suits chat logs. When both are set,
+`scroll-lock` wins.
+
+```nekomaid
+layout div {
+  height: 300px;
+  flex-direction: column;
+  overflow-y: scroll;
+  scroll-follow: bottom;
+  with p for local line of $chat { text: $line; }
+}
+```
+
+The built-in [`scroll-pane`](#built-in-widgets) widget comes with all of this
+set up.
+
+```nekomaid
+layout div {
+  height: 300px;
+  flex-direction: column;
+  overflow-y: scroll;
+  drag-scroll: true;
+
+  with p for local line of $log { text: $line; }
+}
+```
 
 ## Functions
 

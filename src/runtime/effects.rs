@@ -16,6 +16,7 @@ impl Runtime {
             }
             Effect::If(f) | Effect::For(f) => self.frags.contains(*f),
             Effect::StyleProp(..) | Effect::StyleCond(_) => true,
+            Effect::State(c) => self.cells.contains(*c),
         }
     }
 
@@ -23,6 +24,7 @@ impl Runtime {
     pub(super) fn run_effect(&mut self, effect: Effect, old: Value, new: Value) {
         match effect {
             Effect::ElemProp(e, p) => self.mark_prop_dirty(e, p),
+            Effect::State(c) => self.set_source(c, new),
             Effect::StyleProp(s, p) => {
                 let mut list = std::mem::take(&mut self.styles[s as usize].active_elems);
                 list.retain(|e| {
@@ -119,6 +121,28 @@ impl Runtime {
                         e.target_overrides.push(*p);
                     }
                     self.mark_prop_dirty(elem, *p);
+                }
+                ActionTpl::SetState(r, src) => {
+                    let v = self.eval_in(src, t.frame, argb);
+                    let Some(cell) = self.lookup(t.frame, r.frame, r.slot) else {
+                        continue;
+                    };
+                    let global =
+                        self.frames[self.global_frame].slots.get(r.slot as usize) == Some(&cell);
+                    if self.cells.get(cell).is_some_and(|c| c.value == v) {
+                        continue;
+                    }
+                    self.state_sets += 1;
+                    if self.state_sets > MAX_STATE_SETS {
+                        self.report(format!(
+                            "more than {MAX_STATE_SETS} `set`s in one frame; is an `on` block setting a state that triggers it again?"
+                        ));
+                        continue;
+                    }
+                    if global {
+                        self.set_globals.insert(r.slot);
+                    }
+                    self.set_source(cell, v);
                 }
                 ActionTpl::Play(play) => self.start_play(elem, play, t.frame, argb),
                 ActionTpl::Emit(src, cond) => {

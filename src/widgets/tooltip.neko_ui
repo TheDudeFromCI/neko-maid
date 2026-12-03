@@ -1,0 +1,62 @@
+// A tooltip that shows while the pointer is over its parent. The parent must
+// be a `button`, `slider`, `text-input` or `checkbox`, as only those receive
+// the `hover` class.
+//
+//   import "neko://tooltip";
+//
+//   with button {
+//     with p { text: "Save"; }
+//     with tooltip { text: "Saves the game to slot 1."; }
+//   }
+//
+//   // Below the parent instead of above it.
+//   with tooltip { text: "Below"; class neko-tooltip-below; }
+//
+// Style it with `div +neko-tooltip` and `p +neko-tooltip-text`. Tooltips are
+// clipped by ancestors with `overflow` set to anything but `visible`.
+
+style div +neko-tooltip {
+  position: absolute;
+  bottom: 100%;
+  margin-bottom: 6px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 8px;
+  padding-right: 8px;
+  border-radius: 4px;
+  background-color: #000000dd;
+  z-index: 100;
+  visibility: hidden;
+}
+
+style div +neko-tooltip +neko-tooltip-below {
+  bottom: auto;
+  top: 100%;
+  margin-bottom: 0px;
+  margin-top: 6px;
+}
+
+style p +neko-tooltip-text {
+  color: #ffffff;
+  font-size: 14px;
+  line-break: nowrap;
+}
+
+style * +hover {
+  with div +neko-tooltip { visibility: visible; }
+}
+
+def tooltip {
+  // The text to show.
+  input text = "";
+
+  layout div {
+    class neko-tooltip;
+    with p {
+      class neko-tooltip-text;
+      text: $text;
+    }
+    // More content, below the text.
+    output;
+  }
+}

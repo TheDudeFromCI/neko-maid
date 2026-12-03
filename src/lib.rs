@@ -2,6 +2,7 @@
 #![warn(missing_docs)]
 
 use bevy::input::keyboard::KeyboardInput;
+use bevy::input::mouse::MouseWheel;
 use bevy::prelude::*;
 
 pub mod asset;
@@ -32,21 +33,40 @@ pub struct NekoMaidPlugin;
 
 impl Plugin for NekoMaidPlugin {
     fn build(&self, app: &mut App) {
+        // The widgets imported with `import "neko://<name>";`.
+        bevy::asset::embedded_asset!(app, "widgets/progress-bar.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/loading-spinner.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/tooltip.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/number-spinner.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/selector.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/dropdown.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/tree-view.neko_ui");
+        bevy::asset::embedded_asset!(app, "widgets/scroll-pane.neko_ui");
+
         app.init_asset::<asset::NekoMaidUI>()
             .init_asset_loader::<asset::NekoMaidAssetLoader>()
             .add_message::<tree::NekoEvent>()
             .add_message::<KeyboardInput>()
+            .add_message::<MouseWheel>()
             .init_resource::<NekoFocus>()
+            .init_resource::<render::scroll::ScrollDragState>()
+            .init_resource::<render::input::UnderPointer>()
             .add_systems(
                 Update,
                 (
                     render::asset_events,
                     render::build_trees,
-                    render::input::interactions,
+                    render::input::pointer,
                     render::input::slider_drag,
                     render::input::text_input,
+                    render::scroll::wheel_scroll,
+                    render::scroll::scrollbar_drag,
+                    render::scroll::drag_scroll,
+                    render::input::save_scroll,
                     render::update_trees,
                     render::apply_props,
+                    render::scroll::scrollbars,
+                    render::scroll::follow_content,
                 )
                     .chain()
                     .in_set(NekoMaidSystems),

@@ -55,18 +55,14 @@ pub(crate) fn spawn_native(
         NativeKind::Img => {
             e.insert(ImageNode::default());
         }
-        NativeKind::Button | NativeKind::Checkbox => {
-            e.insert((Button, NekoInteractive::default()));
+        NativeKind::Button | NativeKind::Checkbox | NativeKind::TextInput => {
+            e.insert(NekoInteractive::default());
         }
         NativeKind::Slider => {
             e.insert((
-                Button,
                 NekoInteractive::default(),
                 RelativeCursorPosition::default(),
             ));
-        }
-        NativeKind::TextInput => {
-            e.insert((Button, NekoInteractive::default()));
         }
     }
     let id = e.id();
@@ -150,7 +146,6 @@ enum Group {
     Single(PropId),
     Overflow,
     Margin,
-    Padding,
     Border,
     Gap,
     BorderColor,
@@ -160,17 +155,20 @@ enum Group {
     ImageMode,
     Value,
     Thumb,
+    TextWrap,
 }
 
 /// Returns the group of a property.
 fn group(prop: PropId) -> Group {
     match prop {
-        p::OVERFLOW | p::OVERFLOW_X | p::OVERFLOW_Y => Group::Overflow,
+        // The room for scrollbars is added to the padding, so these are
+        // applied together.
+        p::OVERFLOW | p::OVERFLOW_X | p::OVERFLOW_Y | p::SCROLLBAR_WIDTH => Group::Overflow,
         p::MARGIN | p::MARGIN_TOP | p::MARGIN_LEFT | p::MARGIN_RIGHT | p::MARGIN_BOTTOM => {
             Group::Margin
         }
         p::PADDING | p::PADDING_TOP | p::PADDING_LEFT | p::PADDING_RIGHT | p::PADDING_BOTTOM => {
-            Group::Padding
+            Group::Overflow
         }
         p::BORDER_THICKNESS
         | p::BORDER_THICKNESS_TOP
@@ -210,6 +208,7 @@ fn group(prop: PropId) -> Group {
         | p::STRETCH_VALUE => Group::ImageMode,
         p::VALUE | p::MIN | p::MAX | p::PLACEHOLDER => Group::Value,
         p::THUMB_COLOR | p::THUMB_SIZE | p::THUMB_RADIUS => Group::Thumb,
+        p::LINE_BREAK | p::MULTILINE => Group::TextWrap,
         other => Group::Single(other),
     }
 }
@@ -311,6 +310,15 @@ fn fade(c: Color, opacity: f32) -> Color {
     }
 }
 
+/// The components of the text entity of a text input.
+pub(crate) type InputTextParts<'a> = (
+    &'a mut Text,
+    &'a mut TextFont,
+    &'a mut TextColor,
+    &'a mut TextLayout,
+    &'a mut Node,
+);
+
 /// Applies the dirty properties of an element to its components.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn apply(
@@ -319,7 +327,7 @@ pub(crate) fn apply(
     dirty: &[PropId],
     c: &mut ElemComponentsItem,
     asset_server: &AssetServer,
-    input_text: Option<(&mut Text, &mut TextFont, &mut TextColor)>,
+    input_text: Option<InputTextParts>,
     thumb: Option<(&mut Node, &mut BackgroundColor, &mut BorderRadius)>,
 ) {
     let props = Props { rt, elem };
@@ -336,23 +344,7 @@ pub(crate) fn apply(
         let node = &mut *c.node;
 
         match g {
-            Group::Overflow => {
-                let options = [
-                    ("visible", OverflowAxis::Visible),
-                    ("clip", OverflowAxis::Clip),
-                    ("hidden", OverflowAxis::Hidden),
-                    ("scroll", OverflowAxis::Scroll),
-                ];
-                let all = parse_enum(props.str(p::OVERFLOW), "overflow", &options);
-                node.overflow.x = match props.str(p::OVERFLOW_X) {
-                    Some(s) => parse_enum(Some(s), "overflow", &options),
-                    None => all,
-                };
-                node.overflow.y = match props.str(p::OVERFLOW_Y) {
-                    Some(s) => parse_enum(Some(s), "overflow", &options),
-                    None => all,
-                };
-            }
+            Group::Overflow => apply_overflow(&props, native, node),
             Group::Margin => {
                 node.margin = props.sides(
                     p::MARGIN,
@@ -360,16 +352,6 @@ pub(crate) fn apply(
                     p::MARGIN_LEFT,
                     p::MARGIN_RIGHT,
                     p::MARGIN_BOTTOM,
-                    Val::Px(0.0),
-                );
-            }
-            Group::Padding => {
-                node.padding = props.sides(
-                    p::PADDING,
-                    p::PADDING_TOP,
-                    p::PADDING_LEFT,
-                    p::PADDING_RIGHT,
-                    p::PADDING_BOTTOM,
                     Val::Px(0.0),
                 );
             }
@@ -422,7 +404,7 @@ pub(crate) fn apply(
                 if let Some(img) = &mut c.image {
                     img.color = fade(props.color(p::TINT).unwrap_or(Color::WHITE), opacity);
                 }
-                if let Some((_, _, tc)) = &mut input_text {
+                if let Some((_, _, tc, _, _)) = &mut input_text {
                     tc.0 = text_color;
                 }
                 // The opacity also applies to the border.
@@ -441,7 +423,9 @@ pub(crate) fn apply(
                         &props,
                         rt,
                         elem,
-                        input_text.as_mut().map(|(t, _, c)| (&mut **t, &mut **c)),
+                        input_text
+                            .as_mut()
+                            .map(|(t, _, c, _, _)| (&mut **t, &mut **c)),
                     );
                 }
             }
@@ -477,7 +461,9 @@ pub(crate) fn apply(
                         &props,
                         rt,
                         elem,
-                        input_text.as_mut().map(|(t, _, c)| (&mut **t, &mut **c)),
+                        input_text
+                            .as_mut()
+                            .map(|(t, _, c, _, _)| (&mut **t, &mut **c)),
                     );
                 }
                 _ => {}
@@ -497,18 +483,113 @@ pub(crate) fn apply(
                     );
                 }
             }
+            Group::TextWrap => {
+                // Unset means word wrapping, which is `LineBreak`'s default.
+                let line_break = || {
+                    parse_enum(
+                        props.str(p::LINE_BREAK),
+                        "line-break",
+                        &[
+                            ("word", LineBreak::WordBoundary),
+                            ("char", LineBreak::AnyCharacter),
+                            ("word-or-char", LineBreak::WordOrCharacter),
+                            ("nowrap", LineBreak::NoWrap),
+                        ],
+                    )
+                };
+                if let Some(l) = &mut c.text_layout {
+                    l.linebreak = line_break();
+                }
+                if let Some((_, _, _, layout, text_node)) = &mut input_text {
+                    if props.bool(p::MULTILINE).unwrap_or(false) {
+                        layout.linebreak = line_break();
+                        text_node.max_width = Val::Percent(100.0);
+                        // As tall as its lines, so that the input can scroll
+                        // through them, instead of the input's height.
+                        text_node.align_self = AlignSelf::FlexStart;
+                    } else {
+                        layout.linebreak = LineBreak::NoWrap;
+                        text_node.max_width = Val::Auto;
+                        text_node.align_self = AlignSelf::Auto;
+                    }
+                }
+                if native == NativeKind::TextInput {
+                    apply_overflow(&props, native, node);
+                }
+            }
             Group::Single(prop) => {
                 apply_single(
                     &props,
                     prop,
                     c,
                     asset_server,
-                    input_text.as_mut().map(|(_, f, _)| &mut **f),
+                    input_text.as_mut().map(|(_, f, _, _, _)| &mut **f),
                     native,
                 );
             }
         }
     }
+}
+
+/// Applies `overflow`, the padding, and the room for scrollbars, which is
+/// added to the padding.
+fn apply_overflow(props: &Props, native: NativeKind, node: &mut Node) {
+    let options = [
+        ("visible", OverflowAxis::Visible),
+        ("clip", OverflowAxis::Clip),
+        ("hidden", OverflowAxis::Hidden),
+        ("scroll", OverflowAxis::Scroll),
+    ];
+    let all = parse_enum(props.str(p::OVERFLOW), "overflow", &options);
+    let unset = [p::OVERFLOW, p::OVERFLOW_X, p::OVERFLOW_Y]
+        .iter()
+        .all(|q| props.get(*q).is_none());
+    node.overflow.x = match props.str(p::OVERFLOW_X) {
+        Some(s) => parse_enum(Some(s), "overflow", &options),
+        None => all,
+    };
+    node.overflow.y = match props.str(p::OVERFLOW_Y) {
+        Some(s) => parse_enum(Some(s), "overflow", &options),
+        None => all,
+    };
+    // A text area scrolls up and down unless told otherwise, so that its
+    // text stays inside of it.
+    if unset && native == NativeKind::TextInput && props.bool(p::MULTILINE).unwrap_or(false) {
+        node.overflow = Overflow {
+            x: OverflowAxis::Clip,
+            y: OverflowAxis::Scroll,
+        };
+    }
+    // Scrollbars are drawn in extra padding along the edges that
+    // scroll. Bevy's own `scrollbar_width` gutter is not used, as
+    // Bevy clips children out of it, scrollbars included.
+    let mut padding = props.sides(
+        p::PADDING,
+        p::PADDING_TOP,
+        p::PADDING_LEFT,
+        p::PADDING_RIGHT,
+        p::PADDING_BOTTOM,
+        Val::Px(0.0),
+    );
+    let bar = scrollbar_width(props);
+    let grow = |v: &mut Val| {
+        if let Val::Px(px) = v {
+            *px += bar;
+        }
+    };
+    if node.overflow.y == OverflowAxis::Scroll {
+        grow(&mut padding.right);
+    }
+    if node.overflow.x == OverflowAxis::Scroll {
+        grow(&mut padding.bottom);
+    }
+    node.padding = padding;
+    node.scrollbar_width = 0.0;
+}
+
+/// The width of an element's scrollbars, in logical pixels.
+fn scrollbar_width(props: &Props) -> f32 {
+    props.rt.scrollbar_width(props.elem)
 }
 
 /// Returns the thumb position (0..1) and size of a slider.
@@ -639,7 +720,6 @@ fn apply_single(
                 ],
             )
         }
-        p::SCROLLBAR_WIDTH => node.scrollbar_width = props.f32(prop).unwrap_or(0.0),
         p::OVERFLOW_CLIP_MARGIN_BOX => {
             node.overflow_clip_margin.visual_box = parse_enum(
                 props.str(prop),
@@ -887,20 +967,6 @@ fn apply_single(
                         ("center", Justify::Center),
                         ("justified", Justify::Justified),
                         ("justify", Justify::Justified),
-                    ],
-                )
-            }
-        }
-        p::LINE_BREAK => {
-            if let Some(l) = &mut c.text_layout {
-                l.linebreak = parse_enum(
-                    props.str(prop),
-                    "line-break",
-                    &[
-                        ("word", LineBreak::WordBoundary),
-                        ("char", LineBreak::AnyCharacter),
-                        ("word-or-char", LineBreak::WordOrCharacter),
-                        ("nowrap", LineBreak::NoWrap),
                     ],
                 )
             }

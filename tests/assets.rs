@@ -142,3 +142,29 @@ fn themes_example_switches_themes() {
     assert_ne!(parchment.1, glass.1);
     assert_eq!(arcade, arcade_again);
 }
+
+#[test]
+fn builtin_widget_files_compile() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/widgets");
+    let mut files: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().to_string())
+        .filter_map(|n| n.strip_suffix(".neko_ui").map(str::to_string))
+        .collect();
+    files.sort();
+    let mut listed: Vec<String> = neko_maid::asset::BUILTIN_WIDGETS
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    listed.sort();
+    assert_eq!(
+        files, listed,
+        "BUILTIN_WIDGETS must list every file in src/widgets"
+    );
+    for name in files {
+        let src = std::fs::read_to_string(dir.join(format!("{name}.neko_ui"))).unwrap();
+        if let Err(e) = NekoMaidUI::from_source(&src) {
+            panic!("{name}: {e:?}");
+        }
+    }
+}

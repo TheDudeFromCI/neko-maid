@@ -12,6 +12,22 @@ use crate::lang::ast::{Item, Module};
 use crate::lang::{NekoError, parse};
 use crate::value::Value;
 
+/// The import prefix of the widgets that come with NekoMaid, such as
+/// `import "neko://progress-bar";`.
+pub const BUILTIN_PREFIX: &str = "neko://";
+
+/// The names of the widget files that come with NekoMaid.
+pub const BUILTIN_WIDGETS: &[&str] = &[
+    "progress-bar",
+    "loading-spinner",
+    "tooltip",
+    "number-spinner",
+    "selector",
+    "dropdown",
+    "tree-view",
+    "scroll-pane",
+];
+
 /// A compiled NekoMaid UI file.
 ///
 /// A file with compile-time args (`arg theme of [...];`) is compiled once for
@@ -138,11 +154,15 @@ impl AssetLoader for NekoMaidAssetLoader {
                 merged.items.push(item);
                 continue;
             };
-            let file = if import.ends_with(".neko_ui") {
+            let mut file = if import.ends_with(".neko_ui") {
                 import.clone()
             } else {
                 format!("{import}.neko_ui")
             };
+            // The widgets that come with NekoMaid.
+            if let Some(name) = file.strip_prefix(BUILTIN_PREFIX) {
+                file = format!("embedded://neko_maid/widgets/{name}");
+            }
             let asset_path = load_context
                 .asset_path()
                 .resolve_embed(&file)

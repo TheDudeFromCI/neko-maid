@@ -29,7 +29,7 @@ use arena::{Arena, Id};
 
 use crate::compile::expr::{CExpr, ExprSrc, eval};
 use crate::compile::props::{InteractionKind, NativeKind, PropId};
-use crate::compile::{EmitTpl, PlayTpl, Program, TriggerTpl};
+use crate::compile::{PlayTpl, Program, TriggerKind, TriggerTpl};
 use crate::value::Value;
 
 /// A bound value source: a constant or a cell.
@@ -86,6 +86,9 @@ pub(crate) enum Effect {
     For(Id),
     /// A watched value of a `changed`/`push` trigger changed.
     Trigger(Id, u16),
+    /// The expression of a widget `state` changed. Holds the state's cell,
+    /// which takes the new value.
+    State(Id),
 }
 
 /// A reactive value.
@@ -200,6 +203,8 @@ pub(crate) struct Inst {
     pub frame: Id,
     /// The instance containing the usage site.
     pub inst: Option<Id>,
+    /// The number of widget instances this one is nested in, plus one.
+    pub depth: u32,
 }
 
 /// A reference to an element template.
@@ -229,6 +234,8 @@ pub(crate) struct Level {
     pub widget: u32,
     /// The input cells.
     pub inputs: SmallVec<[Id; 4]>,
+    /// The state cells, in the order of the widget's states.
+    pub states: SmallVec<[Id; 2]>,
 }
 
 /// A bound trigger.
@@ -237,15 +244,6 @@ pub(crate) struct BoundTrigger {
     /// The template.
     pub tpl: Arc<TriggerTpl>,
     /// The frame the trigger was declared in.
-    pub frame: Id,
-}
-
-/// A bound emit.
-#[derive(Debug, Clone)]
-pub(crate) struct BoundEmit {
-    /// The template.
-    pub tpl: Arc<EmitTpl>,
-    /// The frame the emit was declared in.
     pub frame: Id,
 }
 
@@ -357,6 +355,11 @@ pub(crate) struct ElemState {
     pub overrides: Vec<(Arc<str>, Value, bool, bool)>,
     /// The shown values of properties whose value is marked `target`.
     pub held: Vec<(Arc<str>, Value)>,
+    /// The `state`s of the widgets the element is the root of, as
+    /// `(widget, state, value)`.
+    pub states: Vec<(Arc<str>, Arc<str>, Value)>,
+    /// The scroll position of an element with `overflow: scroll`.
+    pub scroll: Option<Vec2>,
 }
 
 /// A realized native element.
@@ -417,12 +420,12 @@ pub(crate) struct Elem {
     pub children: Vec<FragItem>,
     /// `on` blocks.
     pub triggers: Vec<BoundTrigger>,
-    /// `emit` statements.
-    pub emits: Vec<BoundEmit>,
     /// The `$value` cell, for interactive widgets.
     pub intrinsic: Option<Id>,
     /// The last resolved `value` property.
     pub value_prop: Value,
+    /// The scroll position, kept for named elements.
+    pub scroll: Option<Vec2>,
 }
 
 /// An event emitted by the UI.
@@ -442,6 +445,15 @@ const MAX_EVENT_ROUNDS: usize = 64;
 /// fired per update, guarding against handlers that keep changing the
 /// property they watch.
 pub(crate) const MAX_PROPERTY_TRIGGERS: usize = 4096;
+
+/// The maximum number of widget instances that can be nested in each other.
+/// Guards against widgets that use themselves without a condition that
+/// eventually stops them.
+pub(crate) const MAX_WIDGET_DEPTH: u32 = 64;
+
+/// The maximum number of widget states changed by `set` per update, guarding
+/// against `on` blocks that keep setting a state that triggers them again.
+pub(crate) const MAX_STATE_SETS: usize = 4096;
 
 /// The live state of a NekoMaid UI tree.
 pub(crate) struct Runtime {
@@ -483,6 +495,8 @@ pub(crate) struct Runtime {
     pub children_dirty: Vec<Option<Id>>,
     /// Elements listening for `on event`.
     pub event_handlers: Vec<(Id, u16)>,
+    /// Elements listening for `on down-outside`.
+    pub outside_handlers: Vec<(Id, u16)>,
     /// Events waiting to be dispatched to `on event` handlers.
     pub pending_events: VecDeque<Value>,
     /// `on load` triggers waiting to fire.
@@ -499,6 +513,11 @@ pub(crate) struct Runtime {
     pub prop_checks: Vec<(Id, PropId)>,
     /// `property-changed` and `target-changed` triggers fired this update.
     pub prop_fires: usize,
+    /// Widget states changed by `set` this update.
+    pub state_sets: usize,
+    /// The slots of global variables that `set` changed, which are kept
+    /// across rebuilds like the ones the engine sets.
+    pub set_globals: HashSet<u16>,
     /// Events for the engine.
     pub outgoing: Vec<OutgoingEvent>,
     /// Evaluation errors that were already reported.
@@ -550,6 +569,7 @@ impl Runtime {
             despawned: Vec::new(),
             children_dirty: Vec::new(),
             event_handlers: Vec::new(),
+            outside_handlers: Vec::new(),
             pending_events: VecDeque::new(),
             pending_loads: Vec::new(),
             animating: Vec::new(),
@@ -558,6 +578,8 @@ impl Runtime {
             saved,
             prop_checks: Vec::new(),
             prop_fires: 0,
+            state_sets: 0,
+            set_globals: HashSet::new(),
             outgoing: Vec::new(),
             reported: HashSet::new(),
         };
@@ -922,6 +944,7 @@ impl Runtime {
     /// Advances animations and settles all pending changes.
     pub fn update(&mut self, dt: f32) {
         self.prop_fires = 0;
+        self.state_sets = 0;
         if !self.animating.is_empty() {
             self.tick_animations(dt);
         }
@@ -957,30 +980,92 @@ impl Runtime {
         self.refresh_class(elem, id);
     }
 
-    /// Runs the `emit` statements of an element for an interaction.
+    /// The width of an element's scrollbars, in logical pixels: its
+    /// `scrollbar-width`, or for text areas, a thin default.
+    pub fn scrollbar_width(&self, elem: Id) -> f32 {
+        use crate::compile::props as p;
+        match self.resolve(elem, p::SCROLLBAR_WIDTH) {
+            Some(v) => v.as_f32().unwrap_or(0.0).max(0.0),
+            None => {
+                let text_area = self
+                    .elems
+                    .get(elem)
+                    .is_some_and(|e| e.native == NativeKind::TextInput)
+                    && self.resolve(elem, p::MULTILINE).is_some_and(Value::truthy);
+                if text_area { 6.0 } else { 0.0 }
+            }
+        }
+    }
+
+    /// Whether an element reacts to the pointer: interactive widgets, and
+    /// other elements that use the `hover` and `down` classes or interaction
+    /// triggers.
+    pub fn wants_pointer(&self, elem: Id) -> bool {
+        let Some(e) = self.elems.get(elem) else {
+            return false;
+        };
+        if e.native.is_interactive() {
+            return true;
+        }
+        let hover = self
+            .program
+            .native_class(crate::compile::props::native_class::HOVER);
+        let down = self
+            .program
+            .native_class(crate::compile::props::native_class::DOWN);
+        let selected = |c: u16| {
+            self.program
+                .selector_classes
+                .get(c as usize)
+                .copied()
+                .unwrap_or(false)
+        };
+        selected(hover)
+            || selected(down)
+            || e.triggers.iter().any(|t| match t.tpl.kind {
+                TriggerKind::Interaction(_) | TriggerKind::DownOutside => true,
+                TriggerKind::ClassAdded(c) | TriggerKind::ClassRemoved(c) => {
+                    c == hover || c == down
+                }
+                _ => false,
+            })
+    }
+
+    /// Fires the `down-outside` triggers of every element that is not
+    /// `inside`, which is given the element's entity.
+    pub fn down_outside(&mut self, inside: impl Fn(Entity) -> bool) {
+        let elems = &self.elems;
+        self.outside_handlers.retain(|(e, _)| elems.contains(*e));
+        let fired: Vec<(Id, u16)> = self
+            .outside_handlers
+            .iter()
+            .filter(|(e, _)| !self.elems[*e].entity.is_some_and(&inside))
+            .copied()
+            .collect();
+        for (elem, t) in fired {
+            self.fire_trigger(elem, t, Value::Null);
+        }
+    }
+
+    /// Fires the `on` blocks of an element for an interaction. Their
+    /// `local` is the element's `$value`, if it has one.
     pub fn interact(&mut self, elem: Id, kind: InteractionKind) {
         let Some(e) = self.elems.get(elem) else {
             return;
         };
-        let entity = e.entity;
-        let emits: SmallVec<[BoundEmit; 2]> = e
-            .emits
+        let fired: SmallVec<[u16; 2]> = e
+            .triggers
             .iter()
-            .filter(|b| b.tpl.on == kind)
-            .cloned()
+            .enumerate()
+            .filter(|(_, t)| t.tpl.kind == TriggerKind::Interaction(kind))
+            .map(|(i, _)| i as u16)
             .collect();
-        for b in emits {
-            if let Some(c) = &b.tpl.condition
-                && !self.eval_in(c, b.frame, None).truthy()
-            {
-                continue;
-            }
-            let value = self.eval_in(&b.tpl.value, b.frame, None);
-            self.outgoing.push(OutgoingEvent {
-                entity,
-                value: value.clone(),
-            });
-            self.pending_events.push_back(value);
+        if fired.is_empty() {
+            return;
+        }
+        let arg = self.intrinsic(elem).cloned().unwrap_or_default();
+        for t in fired {
+            self.fire_trigger(elem, t, arg.clone());
         }
     }
 
@@ -1019,6 +1104,18 @@ impl Runtime {
                 })
                 .collect(),
             held: e.held.iter().map(|(p, v)| (name(*p), v.clone())).collect(),
+            states: e
+                .levels
+                .iter()
+                .flat_map(|l| {
+                    let w = &self.program.widgets[l.widget as usize];
+                    w.states.iter().zip(&l.states).filter_map(|((s, _), c)| {
+                        let v = self.cells.get(*c)?.value.clone();
+                        Some((w.name.clone(), s.clone(), v))
+                    })
+                })
+                .collect(),
+            scroll: e.scroll,
         }
     }
 
@@ -1054,6 +1151,20 @@ impl Runtime {
         }
         for p in marks {
             self.mark_prop_dirty(elem, p);
+        }
+        self.elems[elem].scroll = state.scroll;
+        for (widget, name, v) in state.states {
+            let cell = self.elems[elem].levels.iter().find_map(|l| {
+                let w = &program.widgets[l.widget as usize];
+                if w.name != widget {
+                    return None;
+                }
+                let i = w.states.iter().position(|(s, _)| *s == name)?;
+                l.states.get(i).copied()
+            });
+            if let Some(cell) = cell {
+                self.set_source(cell, v);
+            }
         }
         if let Some(v) = state.value
             && let Some(cell) = self.elems[elem].intrinsic

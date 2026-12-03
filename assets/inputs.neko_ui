@@ -66,7 +66,7 @@ layout div {
       max: 1;
       step: 0.05;
       value: $volume;
-      emit { volume: $value } on changed;
+      on changed { emit { volume: $value }; }
     }
 
     with p { text: fixed($volume * 100, 0) + "%"; }
@@ -80,8 +80,8 @@ layout div {
     with text-input {
       placeholder: "Type your name...";
       max-length: 16;
-      emit { name: $value } on changed;
-      emit "submit" on submit;
+      on changed { emit { name: $value }; }
+      on submit { emit "submit"; }
     }
   }
 
@@ -94,7 +94,7 @@ layout div {
 
     with checkbox {
       class checked if $value;
-      emit { fullscreen: $value } on changed;
+      on changed { emit { fullscreen: $value }; }
 
       with p if $value {
         font-size: 16px;

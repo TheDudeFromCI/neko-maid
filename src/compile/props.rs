@@ -95,6 +95,7 @@ known_props! {
     TRANSLATE_X = "translate-x",
     TRANSLATE_Y = "translate-y",
     Z_INDEX = "z-index",
+    GLOBAL_Z_INDEX = "global-z-index",
     VISIBILITY = "visibility",
     // images
     SRC = "src",
@@ -133,9 +134,16 @@ known_props! {
     PLACEHOLDER = "placeholder",
     PLACEHOLDER_COLOR = "placeholder-color",
     MAX_LENGTH = "max-length",
+    MULTILINE = "multiline",
     THUMB_COLOR = "thumb-color",
     THUMB_SIZE = "thumb-size",
     THUMB_RADIUS = "thumb-radius",
+    // scrolling
+    DRAG_SCROLL = "drag-scroll",
+    SCROLLBAR_COLOR = "scrollbar-color",
+    SCROLLBAR_THUMB_COLOR = "scrollbar-thumb-color",
+    SCROLL_FOLLOW = "scroll-follow",
+    SCROLL_LOCK = "scroll-lock",
 }
 
 /// Native widget kinds.
@@ -153,7 +161,7 @@ pub enum NativeKind {
     Button,
     /// A horizontal slider. Exposes `$value`.
     Slider,
-    /// A single line text field. Exposes `$value`.
+    /// A text field, single line unless `multiline` is set. Exposes `$value`.
     TextInput,
     /// A toggle. Exposes `$value`.
     Checkbox,
@@ -239,6 +247,23 @@ pub enum InteractionKind {
 }
 
 impl InteractionKind {
+    /// Whether the interaction can happen on a native widget.
+    pub(crate) fn works_on(self, native: NativeKind) -> bool {
+        match self {
+            Self::Down | Self::Up | Self::Click | Self::Hover | Self::Leave => true,
+            Self::Changed => native.has_value(),
+            Self::Submit | Self::Focus | Self::Blur => native == NativeKind::TextInput,
+        }
+    }
+
+    /// Where the interaction can happen, for error messages.
+    pub(crate) fn works_on_hint(self) -> &'static str {
+        match self {
+            Self::Changed => "it fires on slider, text-input and checkbox elements",
+            _ => "it fires on text-input elements",
+        }
+    }
+
     /// Parses an interaction name.
     pub(crate) fn from_name(name: &str) -> Option<Self> {
         Some(match name {

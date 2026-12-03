@@ -37,12 +37,12 @@ layout div {
 
       with text-button {
         text: "Yes";
-        emit "yes" on click;
+        on click { emit "yes"; }
       }
 
       with text-button {
         text: "No";
-        emit "no" on click;
+        on click { emit "no"; }
       }
 
       with text-button {

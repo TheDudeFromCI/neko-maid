@@ -7,6 +7,7 @@ use bevy::prelude::*;
 
 pub(crate) mod apply;
 pub(crate) mod input;
+pub(crate) mod scroll;
 
 use apply::{ElemComponents, InputText, SliderThumb, apply, spawn_native};
 use input::{NekoFocus, set_focus_state};
@@ -15,6 +16,7 @@ use crate::asset::NekoMaidUI;
 use crate::compile::props::NativeKind;
 use crate::runtime::{Runtime, arena::Id};
 use crate::tree::{NekoElement, NekoEvent, NekoUITree};
+use crate::value::Value;
 use crate::world::Neko3dUITree;
 
 /// Marks trees for rebuilding when their asset changes.
@@ -129,10 +131,26 @@ pub(crate) fn build_trees(
 }
 
 /// Spawns a realized element once and records its Bevy entities.
-fn spawn_element(commands: &mut Commands, tree: Entity, rt: &mut Runtime, id: Id) -> Option<Entity> {
+fn spawn_element(
+    commands: &mut Commands,
+    tree: Entity,
+    rt: &mut Runtime,
+    id: Id,
+) -> Option<Entity> {
+    let wants_pointer = rt.wants_pointer(id);
     let e = rt.elems.get_mut(id)?;
     if e.entity.is_none() {
         let (entity, internal) = spawn_native(commands, e.native, NekoElement { tree, id });
+        // Tracks the pointer without blocking it, for scrolling, pointer
+        // tracking and `down-outside`.
+        let mut ec = commands.entity(entity);
+        ec.insert(bevy::ui::RelativeCursorPosition::default());
+        if wants_pointer {
+            ec.insert(input::NekoPointer::default());
+        }
+        if let Some(scroll) = e.scroll {
+            ec.insert(ScrollPosition(scroll));
+        }
         e.entity = Some(entity);
         e.internal = internal;
     }
@@ -145,6 +163,7 @@ pub(crate) fn update_trees(
     mut trees: Query<(Entity, &mut NekoUITree)>,
     mut commands: Commands,
     mut events: MessageWriter<NekoEvent>,
+    bars: Query<&scroll::NekoScrollbars>,
 ) {
     let dt = time.delta_secs();
     for (tree_entity, mut tree) in &mut trees {
@@ -182,6 +201,10 @@ pub(crate) fn update_trees(
                 },
             };
             rt.realized_children(parent, &mut list);
+            // Scrollbars come last, so that they are drawn on top.
+            if let Ok(b) = bars.get(parent_entity) {
+                list.extend(b.tracks.iter().flatten().map(|(track, _)| *track));
+            }
             commands.entity(parent_entity).replace_children(&list);
         }
 
@@ -203,13 +226,20 @@ pub(crate) fn apply_props(
     mut trees: Query<&mut NekoUITree>,
     mut elems: Query<ElemComponents, With<NekoElement>>,
     mut input_texts: Query<
-        (&mut Text, &mut TextFont, &mut TextColor),
-        (With<InputText>, Without<NekoElement>),
+        (
+            &mut Text,
+            &mut TextFont,
+            &mut TextColor,
+            &mut TextLayout,
+            &mut Node,
+        ),
+        (With<InputText>, Without<NekoElement>, Without<SliderThumb>),
     >,
     mut thumbs: Query<
         (&mut Node, &mut BackgroundColor, &mut BorderRadius),
-        (With<SliderThumb>, Without<NekoElement>),
+        (With<SliderThumb>, Without<NekoElement>, Without<InputText>),
     >,
+    mut commands: Commands,
 ) {
     for mut tree in &mut trees {
         let Some(rt) = tree.runtime.as_mut() else {
@@ -227,6 +257,17 @@ pub(crate) fn apply_props(
             let Some(entity) = e.entity else {
                 continue;
             };
+            // Any `GlobalZIndex`, even 0, takes the element out of its
+            // parent's stacking, so it is only there while the property is set.
+            if props.contains(&crate::compile::props::GLOBAL_Z_INDEX) {
+                match rt
+                    .resolve(id, crate::compile::props::GLOBAL_Z_INDEX)
+                    .and_then(Value::as_f32)
+                {
+                    Some(z) => commands.entity(entity).insert(GlobalZIndex(z as i32)),
+                    None => commands.entity(entity).remove::<GlobalZIndex>(),
+                };
+            }
             let Ok(mut c) = elems.get_mut(entity) else {
                 continue;
             };
@@ -240,7 +281,7 @@ pub(crate) fn apply_props(
                 &asset_server,
                 input_text
                     .as_mut()
-                    .map(|(t, f, c)| (&mut **t, &mut **f, &mut **c)),
+                    .map(|(t, f, c, l, n)| (&mut **t, &mut **f, &mut **c, &mut **l, &mut **n)),
                 thumb
                     .as_mut()
                     .map(|(n, b, r)| (&mut **n, &mut **b, &mut **r)),

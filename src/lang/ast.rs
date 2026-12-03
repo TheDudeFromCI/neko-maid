@@ -89,6 +89,9 @@ pub enum BodyItem {
     Local(VarDecl),
     /// `input name = expr;`
     Input(VarDecl),
+    /// `state name = expr;` A variable of a widget instance that `set` can
+    /// change. (Only valid at the top of a `def`.)
+    State(VarDecl),
     /// `var name = expr;` (Only valid at the top level.)
     Var(VarDecl),
     /// `class name [if expr];`
@@ -106,8 +109,6 @@ pub enum BodyItem {
     Id(Ident),
     /// `on trigger ... { }`
     On(Trigger),
-    /// `emit expr on interaction [if expr];`
-    Emit(EmitStmt),
     /// A nested `style` (Not valid inside layouts or widgets.)
     Style(StyleBlock),
 }
@@ -132,8 +133,6 @@ pub struct PropAssign {
 pub struct EmitStmt {
     /// The emitted value.
     pub value: Expr,
-    /// The interaction that triggers the emit. `None` inside of `on` blocks.
-    pub on: Option<Ident>,
     /// An optional condition.
     pub condition: Option<Expr>,
     /// The location.
@@ -166,6 +165,8 @@ pub enum Action {
     Set(PropAssign),
     /// `emit expr;`
     Emit(EmitStmt),
+    /// `set name = expr;` Changes a `state` of the enclosing widget.
+    SetState(Ident, Expr),
 }
 
 /// A `play` statement.

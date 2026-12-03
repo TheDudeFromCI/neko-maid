@@ -90,11 +90,11 @@ layout div {
 }
 
 layout button {
-  emit "pressed" on down;
+  on down { emit "pressed"; }
 }
 
 layout slider {
-  emit "selected " + $value on changed;
+  on changed { emit "selected " + $value; }
 }
 
 layout p {
@@ -150,8 +150,9 @@ fn locals_can_be_declared_in_any_order() {
 fn errors() {
     assert!(err("layout div { width: $nope; }").contains("unknown variable `$nope`"));
     assert!(err("layout nope;").contains("unknown widget `nope`"));
-    assert!(err("layout div { emit 1 on down; }").contains("interactive"));
-    assert!(err("layout button { emit 1 on wiggle; }").contains("unknown interaction"));
+    assert!(err("layout div { on submit { emit 1; } }").contains("never fires"));
+    assert!(err("layout button { on changed { emit 1; } }").contains("never fires"));
+    assert!(err("layout button { on wiggle { emit 1; } }").contains("unknown trigger"));
     assert!(err("def a { layout b; } def b { layout a; }").contains("cannot contain themselves"));
     assert!(err("def a { layout div; } layout a { with p; }").contains("no default output"));
     assert!(
@@ -504,4 +505,32 @@ fn element_ids() {
             .unwrap(),
     )
     .unwrap();
+}
+
+#[test]
+fn widget_state_errors() {
+    assert!(err("layout div { state a = 1; }").contains("top of a `def`"));
+    assert!(err("def w { input a = 1; state a = 2; layout div; }").contains("already defined"));
+    assert!(err("def w { state a = $a; layout div; }").contains("depends on itself"));
+    // `set` changes states and global `var`s, and nothing else.
+    compile_src("var g = 1; def w { layout div { on load { set g = 2; } } }").unwrap();
+    compile_src("var g = 1; layout div { on load { set g = 2; } }").unwrap();
+    assert!(err("layout div { on load { set g = 2; } }").contains("unknown variable `$g`"));
+    assert!(err("local g = 1; layout div { on load { set g = 2; } }").contains("is a `local`"));
+    assert!(
+        err("def w { input i = 1; layout div { on load { set i = 2; } } }")
+            .contains("cannot be changed")
+    );
+    assert!(
+        err("layout div { local l = 1; on load { set l = 2; } }").contains("cannot be changed")
+    );
+    assert!(
+        err("layout div for local x of [1] { on load { set x = 2; } }")
+            .contains("cannot be changed")
+    );
+    // Children given to a widget cannot reach its states.
+    assert!(
+        err("def w { state s = 1; layout div { output; } } layout w { with div { on load { set s = 2; } } }")
+            .contains("unknown variable `$s`")
+    );
 }

@@ -55,7 +55,7 @@ layout div {
   }
 
   with button {
-    emit "toggle god mode" on click;
+    on click { emit "toggle god mode"; }
     with p { text: if $god-mode then "Mortal" else "God Mode"; }
   }
 }
@@ -94,20 +94,36 @@ cargo run --example stress
 cargo run --example world_ui
 cargo run --example locale
 cargo run --example themes
+cargo run --example widgets
 ```
 
 ### Features
 
 - Layouts, nested elements and global style guides with class selectors.
-- Global variables set from the engine, plus local variables and
-  expressions with lists, dicts, math, conditions and builtin functions.
-- Reusable widgets with inputs and named outputs.
+- Global variables set from the engine, and by the UI with `set`, plus local
+  variables and expressions with lists, dicts, math, conditions and builtin
+  functions.
+- Reusable widgets with inputs, named outputs, and `state` that the
+  widget's own `on` blocks can change with `set`, and that follows the
+  variables given to it, so the engine can change it too.
 - `if` conditions and `for` loops on elements, conditional classes and
   conditional styles.
 - Native widgets: `div`, `p`, `span`, `img`, `button`, `slider`,
-  `text-input` and `checkbox`.
+  `text-input` (single line or `multiline`) and `checkbox`.
+- Built-in widgets, ready to import: `progress-bar`, `loading-spinner`,
+  `tooltip`, `number-spinner`, `selector`, `dropdown`, `tree-view` and
+  `scroll-pane` (`import "neko://dropdown";`).
+- Widgets can use themselves, to draw nested data of any depth.
+- Scroll panes with scrollbars, scrolled by mouse wheel, by the scrollbars
+  and, with `drag-scroll: true`, by dragging.
+- Pointer handling as in HTML: every element can be hovered and clicked,
+  elements drawn on top block what is below, and transparent containers let
+  the pointer through.
 - Events in both directions: `emit` sends events to the engine, and `on
   event` reacts to events from the engine or the UI.
+- `on` blocks for user interactions (`on click`, `on hover`, `on changed`,
+  ...) and for presses elsewhere (`on down-outside`), to close menus and
+  popups.
 - Keyframe animations started by triggers (`load`, `event`, `changed`,
   `push`, `class-added`, `class-removed`, `animation-end`), which can emit
   events from keyframes and with `then emit`.
@@ -144,24 +160,24 @@ cargo run --example themes
 
 #### Secondary Goals
 
-- [ ] Default Themes
+- [x] Widget state (`state` and `set`)
 
 #### Widgets
 
 - [x] Checkbox
-- [ ] Selector
 - [x] Slider
 - [x] Text Input
-- [ ] Text Area
-- [ ] Progress Bar
-- [ ] Spinner
-- [ ] Fuzzy Selector
-- [ ] Dropdown Menu
-- [ ] Tooltips
+- [x] Text Area (`multiline: true`)
+- [x] Scroll Pane (built-in, with scrollbars, opt-in drag scrolling)
+- [x] Progress Bar (built-in)
+- [x] Loading Spinner (built-in)
+- [x] Tooltips (built-in)
+- [x] Dropdown Menu (built-in)
+- [x] Selector (built-in)
+- [x] Number Spinner (built-in)
+- [x] Tree View (built-in)
 - [ ] 3D Element View
-- [ ] Tree View
-- [ ] File View
-- [ ] Scroll Pane
+- [ ] File Selector (an optional Rust feature, with a matching widget)
 
 ## Installation
 

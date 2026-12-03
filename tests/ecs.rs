@@ -7,6 +7,7 @@ use bevy::input::{
     keyboard::{Key, KeyboardInput},
 };
 use bevy::prelude::*;
+use bevy::ui::RelativeCursorPosition;
 use neko_maid::NekoFocus;
 use neko_maid::prelude::*;
 
@@ -15,7 +16,60 @@ fn app() -> App {
     app.add_plugins((MinimalPlugins, AssetPlugin::default(), NekoMaidPlugin));
     // Normally added by `TextPlugin`; needed by UIs that set `font`.
     app.init_asset::<Font>();
+    app.init_resource::<ButtonInput<MouseButton>>();
     app
+}
+
+/// Puts the pointer over an element, or over nothing. The headless app has
+/// no layout, so this sets what Bevy's pointer handling would. See
+/// `tests/pointer.rs` for tests with real layout.
+fn point_at(app: &mut App, target: Option<Entity>) {
+    let mut q = app.world_mut().query::<(
+        Entity,
+        &mut RelativeCursorPosition,
+        &mut InheritedVisibility,
+    )>();
+    for (e, mut c, mut v) in q.iter_mut(app.world_mut()) {
+        c.cursor_over = Some(e) == target;
+        // Normally computed by the visibility systems.
+        *v = InheritedVisibility::VISIBLE;
+    }
+    app.update();
+}
+
+/// Presses or releases the left mouse button.
+fn mouse(app: &mut App, down: bool) {
+    let mut m = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+    if down {
+        m.press(MouseButton::Left);
+    } else {
+        m.release(MouseButton::Left);
+    }
+    app.update();
+    app.world_mut()
+        .resource_mut::<ButtonInput<MouseButton>>()
+        .clear();
+}
+
+/// The only element of a widget with a `$value`, such as a text input.
+fn value_widget(app: &mut App, tree: Entity) -> Entity {
+    let mut q = app.world_mut().query::<(Entity, &NekoElement)>();
+    let t = app.world().get::<NekoUITree>(tree).unwrap();
+    let found: Vec<Entity> = q
+        .iter(app.world())
+        .filter(|(_, el)| t.element_value(el).is_some())
+        .map(|(e, _)| e)
+        .collect();
+    assert_eq!(found.len(), 1);
+    found[0]
+}
+
+/// The only element without text, such as a button without a label.
+fn textless(app: &mut App) -> Entity {
+    let mut q = app
+        .world_mut()
+        .query_filtered::<Entity, (With<NekoElement>, Without<Text>)>();
+    q.single(app.world()).unwrap()
 }
 
 fn spawn(app: &mut App, src: &str) -> Entity {
@@ -143,8 +197,8 @@ fn buttons_emit_events() {
         r#"
 style button +hover { background-color: #808080; }
 layout button {
-  emit "button pressed" on down;
-  emit "clicked" on click;
+  on down { emit "button pressed"; }
+  on click { emit "clicked"; }
   with p { text: "Click me"; }
 }
 layout p {
@@ -153,20 +207,15 @@ layout p {
 }
 "#,
     );
-    let mut q = app.world_mut().query_filtered::<Entity, With<Button>>();
-    let button = q.single(app.world()).unwrap();
-
-    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Hovered;
-    app.update();
+    let button = textless(&mut app);
+    point_at(&mut app, Some(button));
     assert_eq!(
         app.world().get::<BackgroundColor>(button).unwrap().0,
         Srgba::hex("808080").unwrap().into()
     );
 
-    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
-    app.update();
-    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Hovered;
-    app.update();
+    mouse(&mut app, true);
+    mouse(&mut app, false);
 
     let events: Vec<NekoEvent> = app
         .world_mut()
@@ -190,7 +239,7 @@ fn engine_events_and_disabled_buttons() {
         &mut app,
         r#"
 var locked = true;
-layout button { disabled: $locked; emit "x" on down; }
+layout button { disabled: $locked; on down { emit "x"; } }
 layout p {
   text: "-";
   on event local e { text: "got " + $e; }
@@ -204,10 +253,9 @@ layout p {
     app.update();
     assert_eq!(texts(&mut app, tree), vec!["got 42"]);
 
-    let mut q = app.world_mut().query_filtered::<Entity, With<Button>>();
-    let button = q.single(app.world()).unwrap();
-    *app.world_mut().get_mut::<Interaction>(button).unwrap() = Interaction::Pressed;
-    app.update();
+    let button = textless(&mut app);
+    point_at(&mut app, Some(button));
+    mouse(&mut app, true);
     assert_eq!(app.world().resource::<Messages<NekoEvent>>().len(), 0);
 }
 
@@ -249,19 +297,15 @@ layout div {
   with text-input if $open {
     id callsign;
     value: "A";
-    emit "focused" on focus;
+    on focus { emit "focused"; }
   }
 }
 "#;
     let tree = spawn(&mut app, source);
     set_var(&mut app, tree, "open", true);
-    let input = app
-        .world_mut()
-        .query_filtered::<Entity, With<Button>>()
-        .single(app.world())
-        .unwrap();
-    *app.world_mut().get_mut::<Interaction>(input).unwrap() = Interaction::Pressed;
-    app.update();
+    let input = value_widget(&mut app, tree);
+    point_at(&mut app, Some(input));
+    mouse(&mut app, true);
     assert_eq!(app.world().resource::<NekoFocus>().entity, Some(input));
     assert_eq!(app.world().resource::<Messages<NekoEvent>>().len(), 1);
     app.world_mut()
@@ -552,8 +596,17 @@ fn world_ui_hp_text_counts() {
 fn example_source(file: &str, import: &str) -> String {
     let main = std::fs::read_to_string(format!("assets/{file}.neko_ui")).unwrap();
     let imported = std::fs::read_to_string(format!("assets/{import}.neko_ui")).unwrap();
-    let main = main.replace(&format!("import \"{import}\";"), "");
-    format!("{imported}\n{main}")
+    let mut main = main.replace(&format!("import \"{import}\";"), "");
+    // Built-in widgets, which have no layouts to leave out.
+    let mut builtins = String::new();
+    for name in neko_maid::asset::BUILTIN_WIDGETS {
+        let line = format!("import \"neko://{name}\";");
+        if main.contains(&line) {
+            main = main.replace(&line, "");
+            builtins += &std::fs::read_to_string(format!("src/widgets/{name}.neko_ui")).unwrap();
+        }
+    }
+    format!("{builtins}\n{imported}\n{main}")
 }
 
 #[test]
@@ -723,4 +776,209 @@ fn tree_roots_do_not_block_picking() {
         let pickable = app.world().get::<Pickable>(root).expect("pickable");
         assert!(!pickable.should_block_lower && !pickable.is_hoverable);
     }
+}
+
+fn press_key(app: &mut App, key: Key, text: Option<&str>) {
+    app.world_mut().write_message(KeyboardInput {
+        key_code: KeyCode::Unidentified(bevy::input::keyboard::NativeKeyCode::Unidentified),
+        logical_key: key,
+        state: ButtonState::Pressed,
+        text: text.map(Into::into),
+        repeat: false,
+        window: Entity::PLACEHOLDER,
+    });
+    app.update();
+}
+
+#[test]
+fn multiline_text_inputs_take_new_lines() {
+    let mut app = app();
+    app.init_resource::<ButtonInput<KeyCode>>();
+    let tree = spawn(
+        &mut app,
+        r#"
+layout text-input {
+  multiline: true;
+  on submit { emit $value; }
+}
+"#,
+    );
+    let input = value_widget(&mut app, tree);
+    point_at(&mut app, Some(input));
+    mouse(&mut app, true);
+
+    press_key(&mut app, Key::Character("a".into()), Some("a"));
+    press_key(&mut app, Key::Enter, None);
+    press_key(&mut app, Key::Character("b".into()), Some("b"));
+    assert_eq!(texts(&mut app, tree), vec!["a\nb|"]);
+    assert!(app.world().resource::<Messages<NekoEvent>>().is_empty());
+
+    let mut q = app.world_mut().query::<(&Text, &TextLayout)>();
+    let (_, layout) = q.single(app.world()).unwrap();
+    assert_eq!(layout.linebreak, LineBreak::WordBoundary);
+
+    // Ctrl+Enter submits.
+    app.world_mut()
+        .resource_mut::<ButtonInput<KeyCode>>()
+        .press(KeyCode::ControlLeft);
+    press_key(&mut app, Key::Enter, None);
+    let events: Vec<Value> = app
+        .world_mut()
+        .resource_mut::<Messages<NekoEvent>>()
+        .drain()
+        .map(|e| e.value)
+        .collect();
+    assert_eq!(events, vec![Value::from("a\nb")]);
+    assert_eq!(texts(&mut app, tree), vec!["a\nb|"]);
+}
+
+#[test]
+fn single_line_text_inputs_submit_on_enter() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"layout text-input { on submit { emit $value; } }"#,
+    );
+    let input = value_widget(&mut app, tree);
+    point_at(&mut app, Some(input));
+    mouse(&mut app, true);
+    press_key(&mut app, Key::Character("a".into()), Some("a"));
+    press_key(&mut app, Key::Enter, None);
+    assert_eq!(texts(&mut app, tree), vec!["a|"]);
+    assert_eq!(app.world().resource::<Messages<NekoEvent>>().len(), 1);
+    let mut q = app.world_mut().query::<(&Text, &TextLayout)>();
+    let (_, layout) = q.single(app.world()).unwrap();
+    assert_eq!(layout.linebreak, LineBreak::NoWrap);
+}
+
+/// Spawns a scroll pane whose layout is faked, as the headless app has no
+/// layout system. Returns the pane.
+fn scroll_pane(app: &mut App, drag: bool) -> Entity {
+    spawn(
+        app,
+        &format!(
+            "layout div {{ overflow-y: scroll; drag-scroll: {drag}; with div {{ height: 500px; }} }}"
+        ),
+    );
+    let pane = app
+        .world_mut()
+        .query::<(Entity, &Node)>()
+        .iter(app.world())
+        .find(|(_, n)| n.overflow.y == OverflowAxis::Scroll)
+        .map(|(e, _)| e)
+        .unwrap();
+    app.update();
+    let mut computed = app.world_mut().get_mut::<ComputedNode>(pane).unwrap();
+    computed.size = Vec2::new(100.0, 100.0);
+    computed.content_size = Vec2::new(100.0, 500.0);
+    computed.inverse_scale_factor = 1.0;
+    set_cursor(app, pane, Vec2::ZERO);
+    pane
+}
+
+fn set_cursor(app: &mut App, pane: Entity, normalized: Vec2) {
+    *app.world_mut()
+        .get_mut::<bevy::ui::RelativeCursorPosition>(pane)
+        .expect("scroll panes track the cursor") = bevy::ui::RelativeCursorPosition {
+        cursor_over: true,
+        normalized: Some(normalized),
+    };
+    // Normally computed by the visibility systems.
+    *app.world_mut()
+        .get_mut::<InheritedVisibility>(pane)
+        .unwrap() = InheritedVisibility::VISIBLE;
+}
+
+fn scroll_y(app: &App, pane: Entity) -> f32 {
+    app.world().get::<ScrollPosition>(pane).unwrap().y
+}
+
+#[test]
+fn mouse_wheel_scrolls_panes() {
+    use bevy::input::mouse::{MouseScrollUnit, MouseWheel};
+    let mut app = app();
+    let pane = scroll_pane(&mut app, false);
+    let wheel = |app: &mut App, y: f32| {
+        app.world_mut().write_message(MouseWheel {
+            unit: MouseScrollUnit::Pixel,
+            x: 0.0,
+            y,
+            window: Entity::PLACEHOLDER,
+        });
+        app.update();
+    };
+    wheel(&mut app, -150.0);
+    assert_eq!(scroll_y(&app, pane), 150.0);
+    // Stops at the end of the content.
+    wheel(&mut app, -1000.0);
+    assert_eq!(scroll_y(&app, pane), 400.0);
+    wheel(&mut app, 1000.0);
+    assert_eq!(scroll_y(&app, pane), 0.0);
+}
+
+#[test]
+fn drag_scrolling_is_opt_in() {
+    for drag in [false, true] {
+        let mut app = app();
+        app.init_resource::<ButtonInput<MouseButton>>();
+        let pane = scroll_pane(&mut app, drag);
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .press(MouseButton::Left);
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<MouseButton>>()
+            .clear();
+        // Drag up by half the pane, which scrolls down by 50px.
+        set_cursor(&mut app, pane, Vec2::new(0.0, -0.5));
+        app.update();
+        let expected = if drag { 50.0 } else { 0.0 };
+        assert_eq!(scroll_y(&app, pane), expected, "drag-scroll: {drag}");
+    }
+}
+
+#[test]
+fn globals_changed_by_set_survive_hot_reload() {
+    let mut app = app();
+    let source = r#"
+var clicks = 0;
+layout button {
+  on click { set clicks = $clicks + 1; }
+  with p { text: $clicks; }
+}
+"#;
+    let tree = spawn(&mut app, source);
+    let button = app
+        .world_mut()
+        .query_filtered::<Entity, (With<NekoElement>, Without<Text>)>()
+        .single(app.world())
+        .unwrap();
+    for _ in 0..2 {
+        point_at(&mut app, Some(button));
+        mouse(&mut app, true);
+        mouse(&mut app, false);
+    }
+    assert_eq!(texts(&mut app, tree), vec!["2"]);
+
+    let asset_id = app.world().get::<NekoUITree>(tree).unwrap().asset().id();
+    let edited = source.replace(
+        "with p { text: $clicks; }",
+        "with p { text: \"x\" + $clicks; }",
+    );
+    app.world_mut()
+        .resource_mut::<Assets<NekoMaidUI>>()
+        .insert(asset_id, NekoMaidUI::from_source(&edited).unwrap())
+        .unwrap();
+    app.world_mut()
+        .write_message(AssetEvent::Modified { id: asset_id });
+    app.update();
+    app.update();
+    assert_eq!(texts(&mut app, tree), vec!["x2"]);
+    assert_eq!(
+        app.world()
+            .get::<NekoUITree>(tree)
+            .unwrap()
+            .get_var("clicks"),
+        Some(&Value::from(2))
+    );
 }

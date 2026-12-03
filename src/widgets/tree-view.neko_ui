@@ -1,0 +1,128 @@
+// A tree of items whose branches open and close. It uses itself for every
+// child item.
+//
+//   import "neko://tree-view";
+//
+//   var inventory = {
+//     label: "Inventory",
+//     children: [
+//       { label: "Weapons", children: [{ label: "Sword" }, { label: "Bow" }] },
+//       { label: "Potions", value: "potions" },
+//     ],
+//   };
+//
+//   with tree-view { name: "inventory"; item: $inventory; open: true; }
+//
+// An item is a dict with a `label`, an optional `value` and optional
+// `children`. Pressing an item emits `{ name: <name>, value: <value> }`, with
+// the item's label if it has no value. Pressing a branch also opens or closes
+// it, unless `arrow-toggle` is true: then only the arrow opens and closes
+// branches, and pressing the rest of the line only selects it.
+//
+//   with tree-view { item: $inventory; arrow-toggle: true; }
+//
+// Style it with `div +neko-tree-view`, `button +neko-tree-item` (and
+// `+neko-tree-branch`, `+neko-open`), `p +neko-tree-text`,
+// `div +neko-tree-children`, and the arrow, `div +neko-tree-chevron`, drawn
+// with its right and bottom borders.
+
+style div +neko-tree-view { flex-direction: column; }
+
+style button +neko-tree-item {
+  align-items: center;
+  column-gap: 6px;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  padding-left: 4px;
+  padding-right: 4px;
+  border-radius: 3px;
+}
+style button +neko-tree-item +hover { background-color: #ffffff22; }
+
+style p +neko-tree-text { color: #ffffff; }
+style div +neko-tree-arrow {
+  width: 16px;
+  height: 16px;
+  justify-content: center;
+  align-items: center;
+  align-self: center;
+}
+
+style div +neko-tree-chevron {
+  width: 5px;
+  height: 5px;
+  border-thickness-right: 2px;
+  border-thickness-bottom: 2px;
+  border-color: #ffffff;
+}
+
+animation neko-tree-turn {
+  time: 0.15s;
+  ease: ease-out;
+  keyframes {
+    0 { rotation: current; }
+    1 { rotation: target; }
+  }
+}
+
+style div +neko-tree-children {
+  flex-direction: column;
+  padding-left: 16px;
+}
+
+def tree-view {
+  // The name sent with the events.
+  input name = null;
+  // The root item.
+  input item = {};
+  // Whether this item starts open. Its children start closed.
+  input open = false;
+  // Whether only the arrow opens and closes branches. Otherwise the whole
+  // line does.
+  input arrow-toggle = false;
+
+  state expanded = $open;
+  // Whether the pointer is over the arrow. Clicks on the arrow also reach
+  // the line around it, which then does not select the item.
+  state on-arrow = false;
+
+  layout div {
+    class neko-tree-view;
+    local children = default($item.children, []);
+    local branch = len($children) > 0;
+
+    with button {
+      class neko-tree-item;
+      class neko-tree-branch if $branch;
+      class neko-open if $expanded;
+      on click {
+        set expanded = if $arrow-toggle then $expanded else ($branch and not $expanded);
+        emit { name: $name, value: default($item.value, $item.label) }
+          if not ($arrow-toggle and $on-arrow);
+      }
+      // An arrow drawn from two borders, so that it does not depend on the
+      // font. It turns to point down while the branch is open.
+      with div {
+        class neko-tree-arrow;
+        on hover { set on-arrow = true; }
+        on leave { set on-arrow = false; }
+        on click if $arrow-toggle and $branch { set expanded = not $expanded; }
+        with div if $branch {
+          class neko-tree-chevron;
+          rotation: if $expanded then 45 else -45 target;
+          on target-changed(rotation) { play neko-tree-turn continue; }
+        }
+      }
+      with p { class neko-tree-text; text: $item.label; }
+    }
+
+    with div if $branch and $expanded {
+      class neko-tree-children;
+      with tree-view for local child of $children {
+        name: $name;
+        item: $child;
+        arrow-toggle: $arrow-toggle;
+      }
+    }
+  }
+}

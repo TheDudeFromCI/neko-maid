@@ -1,0 +1,67 @@
+// A row of options, one of which is selected.
+//
+//   import "neko://selector";
+//
+//   with selector {
+//     name: "difficulty";
+//     options: ["easy", "normal", "hard"];
+//     value: "normal";
+//     labels: { easy: "Easy", normal: "Normal", hard: "Hard!" };   // optional
+//   }
+//
+// When an option is selected, emits `{ name: <name>, value: <option> }`. Give
+// it an `id` to keep the selection when the UI is rebuilt.
+//
+// Style it with `div +neko-selector`, `button +neko-selector-option` (and
+// `+neko-selected`) and `p +neko-selector-label`.
+
+style div +neko-selector {
+  column-gap: 2px;
+  padding: 2px;
+  border-radius: 6px;
+  background-color: #222230;
+}
+
+style button +neko-selector-option {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-radius: 4px;
+}
+style button +neko-selector-option +hover { background-color: #333344; }
+style button +neko-selector-option +neko-selected { background-color: #4477ff; }
+
+style p +neko-selector-label { color: #ffffff; }
+
+def selector {
+  // The name sent with the events.
+  input name = null;
+  // The values to choose from.
+  input options = [];
+  // The selected value, or `null` for none. Changing it changes the
+  // selection.
+  input value = null;
+  // The text shown for each value, by value. Values without one show
+  // themselves.
+  input labels = {};
+
+  state selected = $value;
+
+  layout div {
+    class neko-selector;
+
+    with button for local option of $options {
+      class neko-selector-option;
+      class neko-selected if $option == $selected;
+      on click if $option != $selected {
+        set selected = $option;
+        emit { name: $name, value: $option };
+      }
+      with p {
+        class neko-selector-label;
+        text: default($labels[str($option)], $option);
+      }
+    }
+  }
+}

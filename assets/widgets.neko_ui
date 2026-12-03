@@ -1,0 +1,178 @@
+// The widgets that come with NekoMaid, scroll panes and multiline text
+// inputs.
+
+import "neko://progress-bar";
+import "neko://loading-spinner";
+import "neko://tooltip";
+import "neko://number-spinner";
+import "neko://selector";
+import "neko://dropdown";
+import "neko://tree-view";
+import "neko://scroll-pane";
+
+var progress = 0;
+var notes = "";
+var log = [];
+var last-choice = "Nothing chosen yet.";
+var inventory = {
+  label: "Inventory",
+  children: [
+    { label: "Weapons", children: [
+      { label: "Sword" },
+      { label: "Bow", children: [{ label: "Arrows x20", value: "arrows" }] },
+      { label: "Staff" },
+    ] },
+    { label: "Armor", children: [
+      { label: "Helmet" },
+      { label: "Chainmail" },
+      { label: "Boots" },
+    ] },
+    { label: "Potions", children: [{ label: "Healing" }, { label: "Mana" }] },
+    { label: "Materials", children: [
+      { label: "Iron ore x4" },
+      { label: "Leather x2" },
+      { label: "Feathers x9" },
+    ] },
+    { label: "Gold: 120" },
+  ],
+};
+
+style p { color: white; font-size: 16px; }
+
+style div +panel {
+  flex-direction: column;
+  row-gap: 10px;
+  padding: 16px;
+  border-radius: 8px;
+  background-color: #2a2a33;
+}
+
+style p +title { font-size: 20px; color: #9cf; }
+
+style button +action {
+  padding-top: 6px;
+  padding-bottom: 6px;
+  padding-left: 12px;
+  padding-right: 12px;
+  border-radius: 4px;
+  background-color: #445;
+}
+style button +action +hover { background-color: #556; }
+
+style text-input {
+  width: 260px;
+  padding: 6px;
+  border-thickness: 2px;
+  border-radius: 4px;
+  border-color: #666;
+  background-color: #1b1b22;
+  font-size: 16px;
+  placeholder-color: #777;
+}
+style text-input +focused { border-color: #49f; }
+
+
+layout div {
+  width: 100%;
+  height: 100%;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 40px;
+  column-gap: 24px;
+  background-color: #18181d;
+
+  with div {
+    class panel;
+    with p { class title; text: "Built-in widgets"; }
+
+    with p { text: "Progress: " + round($progress * 100) + "%"; }
+    with progress-bar { value: $progress; }
+    with progress-bar {
+      value: 1 - $progress;
+      color: #c33;
+      width: 260px;
+      height: 22px;
+      with p { font-size: 14px; text: "HP " + round((1 - $progress) * 100); }
+    }
+
+    with div {
+      column-gap: 16px;
+      align-items: center;
+      with loading-spinner;
+      with loading-spinner { size: 24px; thickness: 3px; color: #49f; speed: 2; }
+    }
+
+    with div {
+      column-gap: 8px;
+      with button {
+        class action;
+        on click { emit "reset"; }
+        with p { text: "Reset"; }
+        with tooltip { text: "Starts the bar over."; }
+      }
+      with button {
+        class action;
+        on click { emit "log"; }
+        with p { text: "Log"; }
+        with tooltip { text: "Adds a line to the log."; class neko-tooltip-below; }
+      }
+    }
+  }
+
+  with div {
+    class panel;
+    with p { class title; text: "Choices"; }
+    with number-spinner { name: "players"; value: 2; min: 1; max: 8; }
+    with selector {
+      name: "difficulty";
+      options: ["easy", "normal", "hard"];
+      value: "normal";
+      labels: { easy: "Easy", normal: "Normal", hard: "Hard!" };
+    }
+    with dropdown {
+      name: "resolution";
+      options: ["1280x720", "1920x1080", "2560x1440"];
+      value: "1920x1080";
+      labels: { "1920x1080": "1920x1080 (recommended)" };
+    }
+    with p { width: 260px; text: $last-choice; }
+  }
+
+  with div {
+    class panel;
+    with p { class title; text: "Text area"; }
+    with text-input {
+      multiline: true;
+      height: 120px;
+      placeholder: "Notes... (Ctrl+Enter to save)";
+      on submit { emit { notes: $value }; }
+    }
+    with p {
+      width: 260px;
+      text: if $notes == "" then "Nothing saved yet." else "Saved: " + $notes;
+    }
+  }
+
+  with div {
+    class panel;
+    with p { class title; text: "Scroll panes"; }
+    with p { text: "Sticks to the bottom:"; }
+    with scroll-pane {
+      lock: bottom;
+      width: 260px;
+      height: 180px;
+      padding: 6px;
+      background-color: #1b1b22;
+      with p for local line of $log { text: $line; }
+    }
+    with p { text: "Wheel or drag:"; }
+    with scroll-pane {
+      drag: true;
+      width: 260px;
+      height: 180px;
+      padding: 6px;
+      background-color: #1b1b22;
+      with tree-view { name: "inventory"; item: $inventory; open: true; }
+    }
+  }
+}
