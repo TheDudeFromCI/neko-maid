@@ -335,6 +335,11 @@ pub(crate) fn apply(
     let native = rt.elems[elem].native;
     let mut done: smallvec::SmallVec<[Group; 8]> = smallvec::SmallVec::new();
     let (mut input_text, mut thumb) = (input_text, thumb);
+    // Changes are made to a copy of the node, which is written back only if
+    // it differs, so that Bevy redoes the layout only when it has to, and not
+    // when, say, only a color changed.
+    let mut new_node = c.node.clone();
+    let node = &mut new_node;
 
     for &prop in dirty {
         let g = group(prop);
@@ -342,7 +347,6 @@ pub(crate) fn apply(
             continue;
         }
         done.push(g);
-        let node = &mut *c.node;
 
         match g {
             Group::Overflow => apply_overflow(&props, native, node),
@@ -385,7 +389,7 @@ pub(crate) fn apply(
             Group::BorderRadius => {
                 let all = props.val(p::BORDER_RADIUS).unwrap_or(Val::Px(0.0));
                 let get = |q| props.val(q).unwrap_or(all).into();
-                c.node.border_radius = BorderRadius {
+                node.border_radius = BorderRadius {
                     top_left: get(p::BORDER_RADIUS_TOP_LEFT),
                     top_right: get(p::BORDER_RADIUS_TOP_RIGHT),
                     bottom_left: get(p::BORDER_RADIUS_BOTTOM_LEFT),
@@ -522,6 +526,7 @@ pub(crate) fn apply(
                 apply_single(
                     &props,
                     prop,
+                    node,
                     c,
                     asset_server,
                     input_text
@@ -532,6 +537,7 @@ pub(crate) fn apply(
             }
         }
     }
+    c.node.set_if_neq(new_node);
 }
 
 /// Applies `overflow`, the padding, and the room for scrollbars, which is
@@ -687,12 +693,12 @@ fn image_mode(props: &Props) -> NodeImageMode {
 fn apply_single(
     props: &Props,
     prop: PropId,
+    node: &mut Node,
     c: &mut ElemComponentsItem,
     asset_server: &AssetServer,
     input_font: Option<(&mut TextFont, &mut LineHeight)>,
     native: NativeKind,
 ) {
-    let node = &mut *c.node;
     let val = |q| props.val(q).unwrap_or(Val::Auto);
     match prop {
         p::DISPLAY => {

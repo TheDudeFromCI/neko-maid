@@ -989,3 +989,45 @@ layout button {
         Some(&Value::from(2))
     );
 }
+
+/// Changing only a color must not mark the element's `Node` as changed, or
+/// Bevy would lay out the whole UI again every frame that a color animates.
+#[test]
+fn color_changes_do_not_touch_the_layout() {
+    let mut app = app();
+    let tree = spawn(
+        &mut app,
+        r#"
+var c = #ff0000;
+var w = 10px;
+layout div { width: $w; background-color: $c; }
+"#,
+    );
+    let mut q = app
+        .world_mut()
+        .query_filtered::<Entity, (With<NekoElement>, With<BackgroundColor>)>();
+    let div = q.single(app.world()).unwrap();
+    let node_tick = |app: &App| {
+        app.world()
+            .entity(div)
+            .get_ref::<Node>()
+            .unwrap()
+            .last_changed()
+    };
+
+    let before = node_tick(&app);
+    set_var(&mut app, tree, "c", Color::srgb(0.0, 0.0, 1.0));
+    assert_eq!(
+        app.world().get::<BackgroundColor>(div).unwrap().0,
+        Color::srgb(0.0, 0.0, 1.0)
+    );
+    assert_eq!(node_tick(&app), before, "a color change touched the Node");
+
+    set_var(&mut app, tree, "w", Val::Px(20.0));
+    assert_eq!(app.world().get::<Node>(div).unwrap().width, Val::Px(20.0));
+    assert_ne!(
+        node_tick(&app),
+        before,
+        "a width change did not touch the Node"
+    );
+}
