@@ -1499,8 +1499,18 @@ cameras use custom layers, reserve separate layers for the views.
 You can pass a list of handles and display them with `with img for local ...`.
 Each view has its own camera and texture. Choose a texture size appropriate
 for the display size and despawn a view's camera and scene entities when you
-no longer need them. See `cargo run --example view_3d` for two independent
-views shown alongside a world scene.
+no longer need them.
+
+For static thumbnails, use a fresh `Neko3dView` and call `spawn_once` with
+the temporary scene's meshes and lights. The camera renders once the target,
+visible meshes and their pipelines are ready. After the GPU completes the
+frame, NekoMaid despawns the camera and scene and sends `Neko3dViewReady`.
+Keep its `image` as an `img` source and reuse the layer for the next item.
+The message identifies the capture by the `scene` entity returned by
+`spawn_once`. Despawning that entity before completion cancels the capture.
+For scenes spawned asynchronously, attach the completed hierarchy to the
+temporary scene before render extraction. See `cargo run --example view_3d`
+for an animated preview alongside two thumbnails that reuse the same layer.
 
 ### Performance
 

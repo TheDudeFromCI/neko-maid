@@ -23,7 +23,7 @@ pub mod prelude {
     pub use crate::asset::NekoMaidUI;
     pub use crate::tree::{NekoElement, NekoEvent, NekoUITree};
     pub use crate::value::Value;
-    pub use crate::view::Neko3dView;
+    pub use crate::view::{Neko3dView, Neko3dViewReady};
     pub use crate::world::{Neko3dAnchor, Neko3dUITree};
 }
 
@@ -35,6 +35,8 @@ pub struct NekoMaidPlugin;
 
 impl Plugin for NekoMaidPlugin {
     fn build(&self, app: &mut App) {
+        view::register_static_views(app);
+
         // The widgets imported with `import "neko://<name>";`.
         bevy::asset::embedded_asset!(app, "widgets/progress-bar.neko_ui");
         bevy::asset::embedded_asset!(app, "widgets/loading-spinner.neko_ui");

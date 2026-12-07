@@ -1,4 +1,6 @@
-//! Two live 3D previews in NekoMaid images alongside a separate world scene.
+//! A live 3D preview and two static thumbnails that reuse one render layer.
+
+use std::collections::VecDeque;
 
 use bevy::prelude::*;
 use neko_maid::prelude::*;
@@ -6,11 +8,18 @@ use neko_maid::prelude::*;
 #[derive(Component)]
 struct Spin;
 
+#[derive(Resource)]
+struct Thumbnails {
+    tree: Entity,
+    pending: Option<Entity>,
+    items: VecDeque<(Mesh, Color)>,
+}
+
 fn main() {
     App::new()
         .add_plugins((DefaultPlugins, NekoMaidPlugin))
         .add_systems(Startup, setup)
-        .add_systems(Update, spin)
+        .add_systems(Update, (spin, update_thumbnails))
         .run();
 }
 
@@ -29,38 +38,72 @@ fn setup(
     ));
     commands.spawn((DirectionalLight::default(), camera));
 
-    let mut previews = Vec::new();
-    for (layer, mesh, color) in [
-        (
-            1,
-            Mesh::from(Cuboid::from_length(1.8)),
-            Color::srgb(0.95, 0.3, 0.18),
-        ),
-        (
-            65,
-            Mesh::from(Cone::new(1.0, 2.2)),
-            Color::srgb(0.22, 0.85, 0.45),
-        ),
-    ] {
-        let view = Neko3dView::new(&mut images, UVec2::splat(256), layer);
-        commands.spawn((view.camera(), camera));
-        commands.spawn((
-            Mesh3d(meshes.add(mesh)),
-            MeshMaterial3d(materials.add(color)),
-            view.layers(),
-            Spin,
-        ));
-        commands.spawn((DirectionalLight::default(), camera, view.layers()));
-        previews.push(view.image());
-    }
-    commands.spawn(
-        NekoUITree::new(asset_server.load("view_3d.neko_ui")).with_var("previews", previews),
-    );
+    let view = Neko3dView::new(&mut images, UVec2::splat(256), 1);
+    commands.spawn((view.camera(), camera));
+    commands.spawn((
+        Mesh3d(meshes.add(Cuboid::from_length(1.8))),
+        MeshMaterial3d(materials.add(Color::srgb(0.95, 0.3, 0.18))),
+        view.layers(),
+        Spin,
+    ));
+    commands.spawn((DirectionalLight::default(), camera, view.layers()));
+    let tree = commands
+        .spawn(
+            NekoUITree::new(asset_server.load("view_3d.neko_ui"))
+                .with_var("previews", vec![view.image()]),
+        )
+        .id();
+    commands.insert_resource(Thumbnails {
+        tree,
+        pending: None,
+        items: VecDeque::from([
+            (
+                Mesh::from(Cone::new(1.0, 2.2)),
+                Color::srgb(0.22, 0.85, 0.45),
+            ),
+            (Mesh::from(Torus::default()), Color::srgb(0.96, 0.62, 0.1)),
+        ]),
+    });
 }
 
 fn spin(time: Res<Time>, mut meshes: Query<&mut Transform, With<Spin>>) {
     for mut transform in &mut meshes {
         transform.rotate_y(time.delta_secs());
         transform.rotate_x(time.delta_secs() * 0.5);
+    }
+}
+
+fn update_thumbnails(
+    mut commands: Commands,
+    mut ready: MessageReader<Neko3dViewReady>,
+    mut thumbnails: ResMut<Thumbnails>,
+    mut trees: Query<&mut NekoUITree>,
+    mut images: ResMut<Assets<Image>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    for capture in ready.read() {
+        if thumbnails.pending == Some(capture.scene) {
+            thumbnails.pending = None;
+            if let Ok(mut tree) = trees.get_mut(thumbnails.tree) {
+                tree.push_var("previews", capture.image.clone());
+            }
+        }
+    }
+
+    // The next item can take layer 65 as soon as the previous scene releases it.
+    if thumbnails.pending.is_none()
+        && let Some((mesh, color)) = thumbnails.items.pop_front()
+    {
+        let view = Neko3dView::new(&mut images, UVec2::splat(256), 65);
+        let camera = Transform::from_xyz(3.0, 2.0, 5.0).looking_at(Vec3::ZERO, Vec3::Y);
+        thumbnails.pending = Some(view.spawn_once(&mut commands, camera, |scene| {
+            scene.spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(materials.add(color)),
+                view.layers(),
+            ));
+            scene.spawn((DirectionalLight::default(), camera, view.layers()));
+        }));
     }
 }

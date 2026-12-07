@@ -5,6 +5,11 @@ use bevy::camera::visibility::{Layer, RenderLayers};
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureFormat;
 
+mod static_view;
+
+pub use static_view::Neko3dViewReady;
+pub(crate) use static_view::register_static_views;
+
 /// A texture and a dedicated render layer for displaying a live 3D view in the UI.
 ///
 /// Spawn the [`Self::camera`] bundle with the desired camera transform and
@@ -78,6 +83,27 @@ impl Neko3dView {
             RenderTarget::Image(self.image().into()),
             self.layers(),
         )
+    }
+
+    /// Renders a temporary scene once and retains its texture in [`Self::image`].
+    ///
+    /// `spawn_scene` adds the meshes and lights as children of the temporary
+    /// scene. Give them [`Self::layers`], including any renderable descendants.
+    /// Use a fresh view and keep its layer exclusive until [`Neko3dViewReady`].
+    /// The returned entity identifies the scene in that message and can be
+    /// despawned to cancel an outstanding capture.
+    ///
+    /// Spawn the complete scene before requesting a capture. For an async
+    /// scene, wait for its entity hierarchy to be ready first. The capture
+    /// waits for at least one visible mesh and all visible meshes to be ready
+    /// in the renderer. It uses the default forward 3D camera pipeline.
+    pub fn spawn_once(
+        &self,
+        commands: &mut Commands,
+        camera_transform: Transform,
+        spawn_scene: impl FnOnce(&mut ChildSpawnerCommands),
+    ) -> Entity {
+        static_view::spawn(self, commands, camera_transform, spawn_scene)
     }
 }
 
