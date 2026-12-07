@@ -197,7 +197,7 @@ Or add it to your `Cargo.toml` directly:
 
 ```toml
 [dependencies]
-neko-maid = "0.1"
+neko-maid = "0.2"
 ```
 
 The `hot-reload` and `picking` features are enabled by default. To leave them out, use `default-features = false`.
@@ -206,4 +206,4 @@ The `hot-reload` and `picking` features are enabled by default. To leave them ou
 
 | Bevy Version | NekoMaid Version |
 | -----------: | ---------------: |
-|         0.20 |            0.1.0 |
+|         0.20 |            0.2.0 |
