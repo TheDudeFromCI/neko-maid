@@ -12,6 +12,7 @@ pub(crate) mod render;
 pub(crate) mod runtime;
 pub mod tree;
 pub mod value;
+pub mod view;
 pub mod world;
 
 pub use render::input::NekoFocus;
@@ -22,6 +23,7 @@ pub mod prelude {
     pub use crate::asset::NekoMaidUI;
     pub use crate::tree::{NekoElement, NekoEvent, NekoUITree};
     pub use crate::value::Value;
+    pub use crate::view::Neko3dView;
     pub use crate::world::{Neko3dAnchor, Neko3dUITree};
 }
 

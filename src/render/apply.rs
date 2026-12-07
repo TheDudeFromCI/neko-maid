@@ -906,8 +906,11 @@ fn apply_single(
         }
         p::SRC => {
             if let Some(img) = &mut c.image {
-                img.image = match props.str(prop) {
-                    Some(src) if !src.is_empty() => asset_server.load(src.to_string()),
+                img.image = match props.get(prop) {
+                    Some(Value::Image(handle)) => handle.clone(),
+                    Some(Value::String(src)) if !src.is_empty() => {
+                        asset_server.load(src.to_string())
+                    }
                     _ => TRANSPARENT_IMAGE_HANDLE,
                 };
             }

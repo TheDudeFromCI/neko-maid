@@ -1264,7 +1264,8 @@ word-or-char, nowrap).
 stretch, sliced, tiled), `slice-size` (and `-top`, `-left`, `-right`,
 `-bottom`), `center-scale-mode`, `center-scale-stretch`, `sides-scale-mode`,
 `sides-scale-stretch`, `max-corner-scale`, `tile-x`, `tile-y`,
-`stretch-value`.
+`stretch-value`. `src` accepts an asset path string or a Bevy `Handle<Image>`
+supplied by Rust. A missing or `null` source shows a transparent image.
 
 **Interactive widgets:** `disabled`, `value`, `min`, `max`, `step`
 (sliders), `thumb-color`, `thumb-size`, `thumb-radius` (sliders),
@@ -1429,8 +1430,9 @@ fn read_events(mut events: MessageReader<NekoEvent>, mut trees: Query<&mut NekoU
 }
 ```
 
-`Value` converts from numbers, strings, booleans, colors and vectors, and
-`Value::list`, `Value::dict`, `Value::px` and `Value::percent` build the rest.
+`Value` converts from numbers, strings, booleans, colors, image handles and
+vectors. `Value::list`, `Value::dict`, `Value::px` and `Value::percent` build
+the rest.
 `NekoUITree::push_var` appends to a list variable, firing `on push` triggers.
 
 ### UI in the 3D world
@@ -1461,11 +1463,44 @@ behind the camera. A tree following an entity is despawned with it.
 
 Spawning a `Neko3dUITree` also adds a `NekoUITree` to the same entity, so
 variables and events work as usual through `Query<&mut NekoUITree>`. The UI is
-projected with the active `Camera3d` with the highest order unless one is set
-with `with_camera`.
+projected with the active `Camera3d` with the highest order, excluding
+`Neko3dView` cameras, unless one is set with `with_camera`.
 
 Bevy's `overflow` clipping does not take the 3D UI's scale into account, so
 avoid relying on clipping inside a 3D tree. See the `world_ui` example.
+
+### 3D objects inside the UI
+
+`Neko3dView` renders meshes to a transparent texture, so a template can
+display a live 3D preview with an ordinary `img` element.
+
+```rust
+let view = Neko3dView::new(&mut images, UVec2::splat(256), 1);
+commands.spawn((view.camera(), Transform::from_xyz(0.0, 0.0, 4.0)));
+commands.spawn((Mesh3d(mesh), MeshMaterial3d(material), view.layers()));
+commands.spawn(NekoUITree::new(asset_server.load("preview.neko_ui"))
+    .with_var("preview", view.image()));
+```
+
+```nekomaid
+var preview = null;
+layout img {
+  src: $preview;
+  width: 160px;
+  height: 160px;
+}
+```
+
+Give each independent view a distinct nonzero render layer. Add `view.layers()`
+to every mesh and light that belongs to it, including renderable children.
+World cameras on layer 0 will only see objects on layer 0. If your world
+cameras use custom layers, reserve separate layers for the views.
+
+You can pass a list of handles and display them with `with img for local ...`.
+Each view has its own camera and texture. Choose a texture size appropriate
+for the display size and despawn a view's camera and scene entities when you
+no longer need them. See `cargo run --example view_3d` for two independent
+views shown alongside a world scene.
 
 ### Performance
 
