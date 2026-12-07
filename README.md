@@ -96,6 +96,7 @@ cargo run --example board
 cargo run --example slots
 cargo run --example stress
 cargo run --example world_ui
+cargo run --example view_3d
 cargo run --example locale
 cargo run --example themes
 cargo run --example widgets
@@ -147,6 +148,7 @@ cargo run --example widgets
   `border-width`.
 - UI floating in the 3D world, such as name plates and health bars, with
   `Neko3dUITree`.
+- Live 3D views inside the UI with `Neko3dView` and ordinary `img` elements.
 - Hot reloading, including imported files. Variables set by the engine are
   kept across reloads.
 - Fast updates: files are compiled into a dependency graph, so changing a
@@ -180,7 +182,7 @@ cargo run --example widgets
 - [x] Selector (built-in)
 - [x] Number Spinner (built-in)
 - [x] Tree View (built-in)
-- [ ] 3D Element View
+- [x] 3D Element View
 - [ ] File Selector (an optional Rust feature, with a matching widget)
 
 ## Installation

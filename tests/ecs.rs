@@ -1,7 +1,12 @@
 //! Headless tests that run NekoMaid inside a Bevy app.
 
+use std::collections::HashSet;
+
 use bevy::asset::{AssetEvent, AssetPlugin};
+use bevy::camera::visibility::RenderLayers;
+use bevy::camera::{CameraProjection, ComputedCameraValues, RenderTarget, RenderTargetInfo};
 use bevy::ecs::message::Messages;
+use bevy::image::TRANSPARENT_IMAGE_HANDLE;
 use bevy::input::{
     ButtonState,
     keyboard::{Key, KeyboardInput},
@@ -463,6 +468,122 @@ fn world_tree_inserts_tree_and_follows_target() {
     app.world_mut().despawn(target);
     app.update();
     assert!(app.world().get_entity(tree).is_err());
+}
+
+#[test]
+fn image_elements_bind_independent_3d_views_in_a_loop() {
+    let mut app = app();
+    app.init_asset::<Image>();
+    let tree = spawn(
+        &mut app,
+        r#"
+var previews = [];
+layout div {
+  with img for local preview of $previews { src: $preview; }
+}
+"#,
+    );
+    let image_sources = |world: &World| {
+        let list = world.get::<Children>(tree).unwrap()[0];
+        world
+            .get::<Children>(list)
+            .unwrap()
+            .iter()
+            .map(|entity| world.get::<ImageNode>(entity).unwrap().image.clone())
+            .collect::<Vec<_>>()
+    };
+    let mut handles = Vec::new();
+    for layer in 1..=65 {
+        let world = app.world_mut();
+        let view = Neko3dView::new(
+            &mut world.resource_mut::<Assets<Image>>(),
+            UVec2::ONE,
+            layer,
+        );
+        let camera = world.spawn(view.camera());
+        let camera_layers = camera.get::<RenderLayers>().unwrap();
+        assert_eq!(camera_layers, &view.layers());
+        assert_eq!(camera_layers.iter().collect::<Vec<_>>(), [layer]);
+        assert!(!camera_layers.intersects(&RenderLayers::default()));
+        assert_eq!(
+            camera.get::<RenderTarget>().unwrap().as_image(),
+            Some(&view.image())
+        );
+        handles.push(view.image());
+    }
+    assert_eq!(
+        handles.iter().map(Handle::id).collect::<HashSet<_>>().len(),
+        65
+    );
+    set_var(&mut app, tree, "previews", handles.clone());
+    assert_eq!(image_sources(app.world()), handles);
+
+    let path: Handle<Image> = app.world().resource::<AssetServer>().load("preview.png");
+    set_var(
+        &mut app,
+        tree,
+        "previews",
+        vec![
+            Value::from("preview.png"),
+            Value::Null,
+            Value::from(handles[64].clone()),
+        ],
+    );
+    assert_eq!(
+        image_sources(app.world()),
+        [path, TRANSPARENT_IMAGE_HANDLE, handles[64].clone()]
+    );
+}
+
+#[test]
+fn world_trees_ignore_offscreen_view_cameras_by_default() {
+    let mut app = app();
+    app.init_asset::<Image>();
+    let view = Neko3dView::new(
+        &mut app.world_mut().resource_mut::<Assets<Image>>(),
+        UVec2::splat(128),
+        1,
+    );
+    let world = app.world_mut();
+    let transform = Transform::from_xyz(0.0, 0.0, 5.0);
+    let preview = world.spawn((view.camera(), transform)).id();
+    let computed = ComputedCameraValues {
+        clip_from_view: PerspectiveProjection::default().get_clip_from_view(),
+        target_info: Some(RenderTargetInfo {
+            physical_size: UVec2::splat(128),
+            scale_factor: 1.0,
+        }),
+        ..default()
+    };
+    world.get_mut::<Camera>(preview).unwrap().computed = computed.clone();
+    let implicit = world.spawn(Neko3dUITree::new(Handle::default())).id();
+    let explicit = world
+        .spawn(Neko3dUITree::new(Handle::default()).with_camera(preview))
+        .id();
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(implicit),
+        Some(&Visibility::Hidden)
+    );
+    assert_eq!(
+        app.world().get::<Visibility>(explicit),
+        Some(&Visibility::Inherited)
+    );
+
+    app.world_mut().spawn((
+        Camera3d::default(),
+        Camera {
+            order: -2,
+            computed,
+            ..default()
+        },
+        transform,
+    ));
+    app.update();
+    assert_eq!(
+        app.world().get::<Visibility>(implicit),
+        Some(&Visibility::Inherited)
+    );
 }
 
 /// An app whose clock advances by exactly `step` seconds per update.

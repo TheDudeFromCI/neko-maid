@@ -8,6 +8,7 @@ use bevy::transform::helper::TransformHelper;
 use crate::asset::NekoMaidUI;
 use crate::tree::NekoUITree;
 use crate::value::Value;
+use crate::view::Neko3dViewCamera;
 
 /// What a [`Neko3dUITree`] is attached to.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,8 +48,9 @@ pub enum Neko3dAnchor {
 /// }
 /// ```
 ///
-/// The camera used is the active [`Camera3d`] with the highest order, unless
-/// one is chosen with [`Neko3dUITree::with_camera`]. The UI itself is
+/// The camera used is the active [`Camera3d`] with the highest order, excluding
+/// [`crate::view::Neko3dView`] cameras, unless one is chosen with
+/// [`Neko3dUITree::with_camera`]. The UI itself is
 /// rendered by the default UI camera; if that is a different camera, add a
 /// [`UiTargetCamera`] to the tree entity.
 #[derive(Component)]
@@ -70,7 +72,7 @@ pub struct Neko3dUITree {
     /// The largest scale the UI is drawn at. Default: infinite.
     pub max_scale: f32,
     /// The camera the UI is projected with. `None` uses the active
-    /// [`Camera3d`] with the highest order.
+    /// [`Camera3d`] with the highest order, excluding 3D view cameras.
     pub camera: Option<Entity>,
     /// The tree, until it is inserted next to this component.
     tree: Option<NekoUITree>,
@@ -181,7 +183,7 @@ pub(crate) fn position_trees(
         &mut ZIndex,
         &ComputedNode,
     )>,
-    cameras: Query<(Entity, &Camera), With<Camera3d>>,
+    cameras: Query<(Entity, &Camera), (With<Camera3d>, Without<Neko3dViewCamera>)>,
     all_cameras: Query<&Camera>,
     entities: Query<()>,
     transforms: TransformHelper,

@@ -34,6 +34,9 @@ pub enum Value {
     /// A string. (`"Hello"`)
     String(Arc<str>),
 
+    /// An image handle supplied by the engine, usable as an `img` source.
+    Image(Handle<Image>),
+
     /// An ordered list of values. (`[1, 2, 3]`)
     List(Arc<Vec<Value>>),
 
@@ -51,6 +54,7 @@ impl PartialEq for Value {
             (Value::Percent(a), Value::Percent(b)) => a == b,
             (Value::Color(a), Value::Color(b)) => a == b,
             (Value::String(a), Value::String(b)) => a == b,
+            (Value::Image(a), Value::Image(b)) => a == b,
             (Value::List(a), Value::List(b)) => Arc::ptr_eq(a, b) || a == b,
             (Value::Dict(a), Value::Dict(b)) => Arc::ptr_eq(a, b) || a == b,
             _ => false,
@@ -109,6 +113,7 @@ impl Value {
             Value::Percent(_) => "percent",
             Value::Color(_) => "color",
             Value::String(_) => "string",
+            Value::Image(_) => "image",
             Value::List(_) => "list",
             Value::Dict(_) => "dict",
         }
@@ -123,7 +128,7 @@ impl Value {
             Value::Null => false,
             Value::Bool(b) => *b,
             Value::Number(n) | Value::Pixels(n) | Value::Percent(n) => *n != 0.0,
-            Value::Color(_) => true,
+            Value::Color(_) | Value::Image(_) => true,
             Value::String(s) => !s.is_empty(),
             Value::List(l) => !l.is_empty(),
             Value::Dict(d) => !d.is_empty(),
@@ -236,6 +241,7 @@ impl fmt::Display for Value {
             Value::Percent(n) => write!(f, "{n}%"),
             Value::Color(c) => write!(f, "{}", c.to_srgba().to_hex()),
             Value::String(s) => write!(f, "{s:?}"),
+            Value::Image(_) => f.write_str("<image>"),
             Value::List(l) => {
                 write!(f, "[")?;
                 for (i, v) in l.iter().enumerate() {
@@ -304,6 +310,12 @@ impl From<Arc<str>> for Value {
 impl From<Color> for Value {
     fn from(value: Color) -> Self {
         Value::Color(value)
+    }
+}
+
+impl From<Handle<Image>> for Value {
+    fn from(value: Handle<Image>) -> Self {
+        Value::Image(value)
     }
 }
 
