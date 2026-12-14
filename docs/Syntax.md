@@ -440,6 +440,32 @@ pointer through to whatever is below them. To make an invisible element catch
 the pointer, such as a backdrop that closes a dialog, give it an `on click`
 block or a nearly transparent background.
 
+`pointer-events: none` lets the pointer through an element that would
+otherwise catch it, such as a status label drawn over the game or a tooltip:
+
+```nekomaid
+layout div {
+  class status-pill;
+  pointer-events: none;   // the pointer reaches the board below
+  background-color: #000000aa;
+  with p { text: "Your turn"; }
+}
+```
+
+As in CSS, the value applies to the element's descendants too, unless one of
+them sets `pointer-events: auto` to catch the pointer again. Elements that
+let the pointer through are never under it: they do not get the `hover` and
+`down` classes, do not run interaction triggers, do not scroll, and do not
+hide what is below them, whether NekoMaid elements, other Bevy UI, or the
+world through Bevy picking. A click on them counts as a click outside of them
+for `down-outside`. An ancestor that catches the pointer still counts as under
+it while the pointer is over a descendant with `pointer-events: auto`.
+
+From Rust, these elements have the `NekoPointerTransparent` component and no
+`RelativeCursorPosition`. The `UnderPointer` resource lists the elements under
+the pointer, so `under.is_empty()` tells whether the pointer is over the UI.
+The built-in [`tooltip`](#built-in-widgets) uses `pointer-events: none`.
+
 ## Widgets
 
 Widgets are reusable element hierarchies. They are not drawn directly; they
@@ -1127,7 +1153,7 @@ layout div {
 | ------------------------- | ----------------- | ---------------------------------------------- |
 | `neko://progress-bar`     | `progress-bar`    | `value` (0 to 1), `color`. Children are drawn centered on top of the bar. |
 | `neko://loading-spinner`  | `loading-spinner` | `size`, `thickness`, `color`, `speed` (turns per second). |
-| `neko://tooltip`          | `tooltip`         | `text`. Shown while the pointer is over its parent, which must be a `button`, `slider`, `text-input` or `checkbox`. Add the `neko-tooltip-below` class to show it below the parent. Children are drawn below the text. |
+| `neko://tooltip`          | `tooltip`         | `text`. Shown while the pointer is over its parent, which must be a `button`, `slider`, `text-input` or `checkbox`. Add the `neko-tooltip-below` class to show it below the parent. Children are drawn below the text. The pointer passes through it (`pointer-events: none`). |
 | `neko://number-spinner`   | `number-spinner`  | `name`, `value`, `min`, `max`, `step`, `decimals`. A number with `-` and `+` buttons. |
 | `neko://selector`         | `selector`        | `name`, `options`, `value`, `labels`. A row of options, one of which is selected. |
 | `neko://dropdown`         | `dropdown`        | `name`, `options`, `value`, `labels`, `placeholder`. A button that opens a list of options. |
@@ -1232,7 +1258,7 @@ Common CSS names work too, and mean the same as their NekoMaid names:
 `overflow-clip-margin-box`, `left`, `top`, `right`, `bottom`, `width`,
 `height`, `min-width`, `min-height`, `max-width`, `max-height`,
 `aspect-ratio`, `z-index`, `global-z-index`, `visibility` (visible, hidden,
-inherited).
+inherited), `pointer-events` (auto, none; see [the pointer](#the-pointer)).
 
 `z-index` only orders an element among its siblings. `global-z-index` draws
 the element, and its descendants, over or under the rest of the UI instead,

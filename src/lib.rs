@@ -15,13 +15,13 @@ pub mod value;
 pub mod view;
 pub mod world;
 
-pub use render::input::NekoFocus;
+pub use render::input::{NekoFocus, UnderPointer};
 
 /// Commonly used types.
 pub mod prelude {
     pub use crate::NekoMaidPlugin;
     pub use crate::asset::NekoMaidUI;
-    pub use crate::tree::{NekoElement, NekoEvent, NekoUITree};
+    pub use crate::tree::{NekoElement, NekoEvent, NekoPointerTransparent, NekoUITree};
     pub use crate::value::Value;
     pub use crate::view::{Neko3dView, Neko3dViewReady};
     pub use crate::world::{Neko3dAnchor, Neko3dUITree};
@@ -69,6 +69,7 @@ impl Plugin for NekoMaidPlugin {
                     render::input::save_scroll,
                     render::update_trees,
                     render::apply_props,
+                    render::input::pointer_transparency,
                     render::scroll::scrollbars,
                     render::scroll::follow_content,
                 )

@@ -9,7 +9,7 @@ use super::input::UnderPointer;
 
 use super::apply::NekoInteractive;
 use crate::compile::props;
-use crate::tree::{NekoElement, NekoUITree};
+use crate::tree::{NekoElement, NekoPointerTransparent, NekoUITree};
 use crate::value::Value;
 
 /// How far one line of the mouse wheel scrolls, in logical pixels.
@@ -31,6 +31,7 @@ type ScrollQuery<'w, 's> = Query<
         &'static RelativeCursorPosition,
         &'static mut ScrollPosition,
     ),
+    Without<NekoPointerTransparent>,
 >;
 
 /// Whether a node scrolls along each axis.
@@ -445,7 +446,8 @@ pub(crate) fn scrollbar_drag(
     mut panes: Query<(&ComputedNode, &NekoScrollbars, &mut ScrollPosition)>,
     cursors: Query<&RelativeCursorPosition, With<ScrollbarPart>>,
     mut state: ResMut<ScrollDragState>,
-    pane_entities: Query<(Entity, &NekoScrollbars)>,
+    under: Res<UnderPointer>,
+    pane_entities: Query<(Entity, &NekoScrollbars), Without<NekoPointerTransparent>>,
 ) {
     let Some(mouse) = mouse else {
         return;
@@ -459,6 +461,11 @@ pub(crate) fn scrollbar_drag(
     if mouse.just_pressed(MouseButton::Left) {
         *drag = None;
         for (pane, bars) in &pane_entities {
+            // The scrollbars are inside their pane, which is under the
+            // pointer unless something is drawn over the scrollbar.
+            if !under.0.contains(&pane) {
+                continue;
+            }
             for (axis, t) in bars.tracks.iter().enumerate() {
                 let Some((track, thumb)) = *t else { continue };
                 let Ok(cursor) = cursors.get(track) else {

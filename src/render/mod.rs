@@ -270,6 +270,15 @@ pub(crate) fn apply_props(
                     None => commands.entity(entity).remove::<GlobalZIndex>(),
                 };
             }
+            if props.contains(&crate::compile::props::POINTER_EVENTS) {
+                match input::pointer_events(
+                    rt.resolve(id, crate::compile::props::POINTER_EVENTS)
+                        .and_then(Value::as_str),
+                ) {
+                    Some(on) => commands.entity(entity).insert(input::PointerEvents(on)),
+                    None => commands.entity(entity).remove::<input::PointerEvents>(),
+                };
+            }
             let Ok(mut c) = elems.get_mut(entity) else {
                 continue;
             };

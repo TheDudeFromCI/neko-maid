@@ -14,6 +14,11 @@
 //
 // Style it with `div +neko-tooltip` and `p +neko-tooltip-text`. Tooltips are
 // clipped by ancestors with `overflow` set to anything but `visible`.
+//
+// Tooltips have `pointer-events: none`: the pointer passes through them to
+// whatever is below, so a tooltip never keeps its parent hovered and a click
+// on it never reaches its parent. Set `pointer-events: auto` on
+// `div +neko-tooltip` to make tooltips catch the pointer again.
 
 style div +neko-tooltip {
   position: absolute;
@@ -27,6 +32,7 @@ style div +neko-tooltip {
   background-color: #000000dd;
   z-index: 100;
   visibility: hidden;
+  pointer-events: none;
 }
 
 style div +neko-tooltip +neko-tooltip-below {
