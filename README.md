@@ -206,4 +206,4 @@ The `hot-reload` and `picking` features are enabled by default. To leave them ou
 
 | Bevy Version | NekoMaid Version |
 | -----------: | ---------------: |
-|         0.20 |            0.2.0 |
+|         0.20 |            0.2.x |

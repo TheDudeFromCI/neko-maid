@@ -11,7 +11,7 @@ use super::scroll::ScrollDragState;
 use crate::compile::props::{self, InteractionKind, NativeKind, native_class};
 use crate::runtime::Runtime;
 use crate::runtime::arena::Id;
-use crate::tree::{NekoElement, NekoUITree};
+use crate::tree::{NekoElement, NekoPointerTransparent, NekoUITree};
 use crate::value::Value;
 
 /// The element that currently has keyboard focus.
@@ -199,9 +199,110 @@ pub(crate) struct NekoPointer {
     down: bool,
 }
 
-/// The elements under the pointer this frame. See [`under_pointer`].
+/// The NekoMaid elements under the pointer this frame: the topmost element
+/// under it, and all of that element's ancestors.
+///
+/// Elements with `pointer-events: none` (see [`NekoPointerTransparent`]) and
+/// transparent containers are never the topmost element, so the set is empty
+/// while the pointer is over the world or over UI that lets it through. Updated
+/// in [`NekoMaidSystems`](crate::NekoMaidSystems).
 #[derive(Resource, Debug, Default)]
-pub(crate) struct UnderPointer(pub HashSet<Entity>);
+pub struct UnderPointer(pub(crate) HashSet<Entity>);
+
+impl UnderPointer {
+    /// Whether the element is under the pointer.
+    pub fn contains(&self, entity: Entity) -> bool {
+        self.0.contains(&entity)
+    }
+
+    /// Whether no element is under the pointer.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// The elements under the pointer, in no particular order.
+    pub fn iter(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.0.iter().copied()
+    }
+}
+
+/// The own `pointer-events` value of an element: `true` for `auto`, `false`
+/// for `none`. Elements without it take the value of their parent.
+#[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PointerEvents(pub bool);
+
+/// Parses a `pointer-events` value. `None` means unset.
+pub(crate) fn pointer_events(value: Option<&str>) -> Option<bool> {
+    match value? {
+        "auto" => Some(true),
+        "none" => Some(false),
+        other => {
+            warn_once!("NekoMaid: unknown pointer-events `{other}`; expected one of auto, none");
+            None
+        }
+    }
+}
+
+/// Marks the entities of trees that the pointer passes through with
+/// [`NekoPointerTransparent`], from their own `pointer-events` value or the
+/// one of their nearest ancestor that sets it. Marked elements lose their
+/// `RelativeCursorPosition` and, with the `picking` feature, are not
+/// pickable. The internal entities of widgets, such as scrollbars, follow
+/// their element.
+#[allow(clippy::type_complexity)]
+pub(crate) fn pointer_transparency(
+    changed: Query<(), Or<(Added<NekoElement>, Changed<PointerEvents>, Changed<ChildOf>)>>,
+    mut removed: RemovedComponents<PointerEvents>,
+    roots: Query<&Children, With<NekoUITree>>,
+    nodes: Query<(
+        Option<&Children>,
+        Option<&PointerEvents>,
+        Has<NekoPointerTransparent>,
+        Has<NekoElement>,
+        Has<NekoUITree>,
+    )>,
+    mut commands: Commands,
+) {
+    let removed = removed.read().count() > 0;
+    if !removed && changed.is_empty() {
+        return;
+    }
+    let mut stack: Vec<(Entity, bool)> = roots
+        .iter()
+        .flat_map(|children| children.iter().map(|c| (c, true)))
+        .collect();
+    while let Some((entity, inherited)) = stack.pop() {
+        let Ok((children, own, marked, is_element, is_tree)) = nodes.get(entity) else {
+            continue;
+        };
+        if is_tree {
+            // Another tree, handled from its own root.
+            continue;
+        }
+        let on = own.map_or(inherited, |p| p.0);
+        if on == marked {
+            let mut e = commands.entity(entity);
+            if on {
+                e.remove::<NekoPointerTransparent>();
+                #[cfg(feature = "picking")]
+                e.remove::<bevy::picking::Pickable>();
+                if is_element {
+                    e.insert(RelativeCursorPosition::default());
+                }
+            } else {
+                e.insert(NekoPointerTransparent);
+                #[cfg(feature = "picking")]
+                e.insert(bevy::picking::Pickable::IGNORE);
+                if is_element {
+                    e.remove::<RelativeCursorPosition>();
+                }
+            }
+        }
+        if let Some(children) = children {
+            stack.extend(children.iter().map(|c| (c, on)));
+        }
+    }
+}
 
 /// The elements of a query that can be under the pointer.
 type PointerTargets<'w, 's> = Query<
@@ -218,7 +319,7 @@ type PointerTargets<'w, 's> = Query<
         Has<Text>,
         &'static Node,
     ),
-    With<NekoElement>,
+    (With<NekoElement>, Without<NekoPointerTransparent>),
 >;
 
 /// Finds the elements under the pointer: the topmost element under it, and
@@ -228,7 +329,8 @@ type PointerTargets<'w, 's> = Query<
 /// Descendants drawn outside of their parent's bounds still count as inside.
 ///
 /// Only elements that draw something (a background, an image or text),
-/// react to the pointer, or scroll can be hit. Transparent containers, such
+/// react to the pointer, or scroll can be hit, and never elements with
+/// `pointer-events: none`. Transparent containers, such
 /// as a full screen layout, let the pointer through to what is below them.
 fn under_pointer(
     targets: &PointerTargets,

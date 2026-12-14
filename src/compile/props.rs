@@ -97,6 +97,7 @@ known_props! {
     Z_INDEX = "z-index",
     GLOBAL_Z_INDEX = "global-z-index",
     VISIBILITY = "visibility",
+    POINTER_EVENTS = "pointer-events",
     // images
     SRC = "src",
     TINT = "tint",

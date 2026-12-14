@@ -7,6 +7,7 @@ use bevy::input::mouse::MouseButtonInput;
 use bevy::math::DVec2;
 use bevy::prelude::*;
 use bevy::window::{PrimaryWindow, WindowResolution};
+use neko_maid::UnderPointer;
 use neko_maid::prelude::*;
 
 fn app() -> App {
@@ -446,6 +447,284 @@ fn builtin_tooltips_show_on_hover() {
         app.world().get::<Visibility>(tip),
         Some(&Visibility::Hidden)
     );
+}
+
+#[test]
+fn builtin_tooltips_let_the_pointer_through() {
+    let mut app = widgets_app();
+    let tip_text = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, t)| t.0 == "Starts the bar over.")
+        .map(|(e, _)| e)
+        .expect("tooltip text");
+    let tip = app.world().get::<ChildOf>(tip_text).unwrap().parent();
+    assert!(app.world().get::<NekoPointerTransparent>(tip).is_some());
+    assert!(
+        app.world()
+            .get::<NekoPointerTransparent>(tip_text)
+            .is_some()
+    );
+    assert!(
+        app.world()
+            .get::<bevy::ui::RelativeCursorPosition>(tip)
+            .is_none()
+    );
+
+    // Hovering the button shows its tooltip.
+    point_at_text(&mut app, "Reset");
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Visible)
+    );
+
+    // Moving onto the tooltip leaves the button, so the tooltip hides.
+    point_at_text(&mut app, "Starts the bar over.");
+    assert!(!app.world().resource::<UnderPointer>().contains(tip));
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Hidden)
+    );
+
+    // Pressing and releasing where the tooltip is does not click the button.
+    let ev = click(&mut app);
+    assert!(!ev.contains(&"reset".to_string()), "{ev:?}");
+
+    // The button itself still works.
+    assert!(click_text(&mut app, "Reset").contains(&"reset".to_string()));
+}
+
+#[test]
+fn tooltip_like_children_with_pointer_events_none_do_not_click_their_parent() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+style div +tip {
+  visibility: hidden;
+  pointer-events: none;
+}
+style * +hover {
+  with div +tip { visibility: visible; }
+}
+layout button {
+  position: absolute;
+  left: 0px;
+  top: 100px;
+  width: 100px;
+  height: 100px;
+  on hover { emit "button hover"; }
+  on leave { emit "button leave"; }
+  on click { emit "button click"; }
+  with div {
+    class tip;
+    position: absolute;
+    bottom: 100%;
+    width: 300px;
+    height: 50px;
+    background-color: black;
+    with p { text: "tip"; }
+  }
+}
+"#,
+    );
+    assert_eq!(move_to(&mut app, 50.0, 150.0), ["button hover"]);
+    let tip = app
+        .world_mut()
+        .query::<(Entity, &Node)>()
+        .iter(app.world())
+        .find(|(_, n)| n.width == Val::Px(300.0))
+        .map(|(e, _)| e)
+        .unwrap();
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Visible)
+    );
+
+    // Over the tooltip, outside of the button.
+    assert_eq!(move_to(&mut app, 250.0, 75.0), ["button leave"]);
+    assert_eq!(
+        app.world().get::<Visibility>(tip),
+        Some(&Visibility::Hidden)
+    );
+    assert!(click(&mut app).is_empty());
+
+    // Over the tooltip and inside of the button's column, but above it.
+    assert!(move_to(&mut app, 50.0, 75.0).is_empty());
+    assert!(click(&mut app).is_empty());
+}
+
+const OVERLAY: &str = r#"
+var mode = "none";
+layout button {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  on hover { emit "button hover"; }
+  on click { emit "button click"; }
+}
+// A status pill drawn over the button.
+layout div {
+  position: absolute;
+  width: 150px;
+  height: 150px;
+  background-color: #000000aa;
+  pointer-events: $mode;
+  on hover { emit "overlay hover"; }
+  on click { emit "overlay click"; }
+  with p { text: "Status"; }
+  // A part of the overlay that catches the pointer again.
+  with div {
+    position: absolute;
+    left: 100px;
+    top: 100px;
+    width: 40px;
+    height: 40px;
+    background-color: red;
+    pointer-events: auto;
+    on click { emit "catcher click"; }
+  }
+}
+"#;
+
+fn entity_with_width(app: &mut App, width: f32) -> Entity {
+    app.world_mut()
+        .query::<(Entity, &Node)>()
+        .iter(app.world())
+        .find(|(_, n)| n.width == Val::Px(width))
+        .map(|(e, _)| e)
+        .unwrap()
+}
+
+#[test]
+fn pointer_events_none_lets_clicks_through() {
+    let mut app = app();
+    spawn(&mut app, OVERLAY);
+    let button = entity_with_width(&mut app, 200.0);
+    let overlay = entity_with_width(&mut app, 150.0);
+    let catcher = entity_with_width(&mut app, 40.0);
+    let text = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, t)| t.0 == "Status")
+        .map(|(e, _)| e)
+        .unwrap();
+
+    // The overlay and its text let the pointer through, the catcher does not.
+    for e in [overlay, text] {
+        assert!(app.world().get::<NekoPointerTransparent>(e).is_some());
+        assert!(
+            app.world()
+                .get::<bevy::ui::RelativeCursorPosition>(e)
+                .is_none()
+        );
+        assert_eq!(
+            app.world().get::<bevy::picking::Pickable>(e),
+            Some(&bevy::picking::Pickable::IGNORE)
+        );
+    }
+    assert!(app.world().get::<NekoPointerTransparent>(catcher).is_none());
+    assert!(
+        app.world()
+            .get::<bevy::ui::RelativeCursorPosition>(catcher)
+            .is_some()
+    );
+    assert!(
+        app.world()
+            .get::<bevy::picking::Pickable>(catcher)
+            .is_none()
+    );
+
+    // Over the overlay's text: the click reaches the button below.
+    assert_eq!(move_to(&mut app, 10.0, 10.0), ["button hover"]);
+    {
+        let under = app.world().resource::<UnderPointer>();
+        assert!(under.contains(button));
+        assert!(!under.contains(overlay));
+        assert!(!under.contains(text));
+    }
+    assert_eq!(click(&mut app), ["button click"]);
+
+    // Over the catcher: it hides the button, and its transparent parent
+    // still counts as under the pointer, as in CSS.
+    let ev = move_to(&mut app, 120.0, 120.0);
+    assert_eq!(sorted(ev), ["overlay hover"]);
+    {
+        let under = app.world().resource::<UnderPointer>();
+        assert!(under.contains(catcher));
+        assert!(!under.contains(button));
+    }
+    assert_eq!(sorted(click(&mut app)), ["catcher click", "overlay click"]);
+}
+
+#[test]
+fn pointer_events_can_change_at_runtime() {
+    let mut app = app();
+    spawn(&mut app, OVERLAY);
+    let overlay = entity_with_width(&mut app, 150.0);
+    let text = app
+        .world_mut()
+        .query::<(Entity, &Text)>()
+        .iter(app.world())
+        .find(|(_, t)| t.0 == "Status")
+        .map(|(e, _)| e)
+        .unwrap();
+    assert_eq!(move_to(&mut app, 10.0, 10.0), ["button hover"]);
+
+    let tree = app
+        .world_mut()
+        .query_filtered::<Entity, With<NekoUITree>>()
+        .single(app.world())
+        .unwrap();
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("mode", "auto");
+    // The overlay blocks the button again.
+    assert_eq!(step(&mut app), ["overlay hover"]);
+    for e in [overlay, text] {
+        assert!(app.world().get::<NekoPointerTransparent>(e).is_none());
+        assert!(
+            app.world()
+                .get::<bevy::ui::RelativeCursorPosition>(e)
+                .is_some()
+        );
+        assert!(app.world().get::<bevy::picking::Pickable>(e).is_none());
+    }
+    assert!(!app.world().resource::<UnderPointer>().is_empty());
+    assert_eq!(click(&mut app), ["overlay click"]);
+
+    app.world_mut()
+        .get_mut::<NekoUITree>(tree)
+        .unwrap()
+        .set_var("mode", "none");
+    step(&mut app);
+    assert!(app.world().get::<NekoPointerTransparent>(text).is_some());
+    assert_eq!(click(&mut app), ["button click"]);
+}
+
+#[test]
+fn pointer_events_none_over_the_world_leaves_nothing_under_the_pointer() {
+    let mut app = app();
+    spawn(
+        &mut app,
+        r#"
+layout div {
+  position: absolute;
+  width: 200px;
+  height: 200px;
+  background-color: black;
+  pointer-events: none;
+  on hover { emit "hover"; }
+  with p { text: "Status"; }
+}
+"#,
+    );
+    assert!(move_to(&mut app, 10.0, 10.0).is_empty());
+    assert!(app.world().resource::<UnderPointer>().is_empty());
+    assert!(click(&mut app).is_empty());
 }
 
 #[test]

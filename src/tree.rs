@@ -284,6 +284,32 @@ impl NekoElement {
     }
 }
 
+/// Marks NekoMaid entities that the pointer passes through, because they or
+/// an ancestor have `pointer-events: none` (and no closer ancestor has
+/// `pointer-events: auto`).
+///
+/// These entities are never under the pointer: they do not get the `hover`
+/// or `down` classes, do not run interaction triggers, do not scroll, and
+/// do not hide the elements below them. They also have no
+/// [`RelativeCursorPosition`](bevy::ui::RelativeCursorPosition), and, with
+/// the `picking` feature, are not pickable, so the pointer reaches the world
+/// or other UI behind them.
+///
+/// Apps that ask "is the pointer over the UI?" can leave these entities out:
+///
+/// ```no_run
+/// # use bevy::prelude::*;
+/// # use bevy::ui::RelativeCursorPosition;
+/// # use neko_maid::prelude::*;
+/// fn pointer_over_ui(
+///     nodes: Query<&RelativeCursorPosition, (With<NekoElement>, Without<NekoPointerTransparent>)>,
+/// ) -> bool {
+///     nodes.iter().any(|c| c.cursor_over)
+/// }
+/// ```
+#[derive(Component, Debug, Default, Clone, Copy)]
+pub struct NekoPointerTransparent;
+
 /// A message sent when the UI emits an event, through `emit` statements.
 ///
 /// ```no_run
